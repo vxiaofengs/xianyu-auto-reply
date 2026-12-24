@@ -46,6 +46,7 @@ TASK_CODE_AUTO_ORDER = "auto_order"
 TASK_CODE_IMAGE_CLEANUP = "image_cleanup"
 TASK_CODE_AUTO_RELIST = "auto_relist_scan"
 TASK_CODE_SCHEDULED_PUBLISH = "scheduled_publish"
+TASK_CODE_MACAT_SOFTWARE_SYNC = "macat_software_sync"
 
 # 默认配置（数据库无配置时使用）
 DEFAULT_CONFIGS = {
@@ -75,6 +76,7 @@ DEFAULT_CONFIGS = {
     TASK_CODE_IMAGE_CLEANUP: {"interval_seconds": 1200, "enabled": True},
     TASK_CODE_AUTO_RELIST: {"interval_seconds": 30, "enabled": True},
     TASK_CODE_SCHEDULED_PUBLISH: {"interval_seconds": 60, "enabled": True},
+    TASK_CODE_MACAT_SOFTWARE_SYNC: {"interval_seconds": 60, "enabled": True},
 }
 
 

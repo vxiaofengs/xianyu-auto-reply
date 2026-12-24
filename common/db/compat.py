@@ -44,6 +44,7 @@ def _get_thread_local_session_maker():
     """获取当前线程的数据库会话工厂（懒加载）"""
     if not hasattr(_thread_local, 'session_maker'):
         settings = get_settings()
+        from common.db.session import build_async_connect_args
         engine = create_async_engine(
             settings.async_database_url,
             echo=False,
@@ -52,7 +53,7 @@ def _get_thread_local_session_maker():
             max_overflow=2,  # 仅留少量溢出余量（原 5），降低单引擎最大连接数 8 -> 3
             pool_timeout=settings.db_pool_timeout,  # 获取连接超时时间
             pool_recycle=settings.db_pool_recycle,  # 连接回收时间，防止MySQL断开陈旧连接
-            connect_args={"connect_timeout": settings.db_connect_timeout},  # TCP 建连超时，远程库不可达时快速失败
+            connect_args=build_async_connect_args(settings.db_connect_timeout),
         )
         _thread_local.engine = engine
         _thread_local.session_maker = async_sessionmaker(engine, expire_on_commit=False)

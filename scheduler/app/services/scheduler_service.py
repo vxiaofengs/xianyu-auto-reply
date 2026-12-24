@@ -34,6 +34,7 @@ from app.services.scheduled_task_service import (
     TASK_CODE_IMAGE_CLEANUP,
     TASK_CODE_LISTING_MONITOR,
     TASK_CODE_LOGIN_RENEW,
+    TASK_CODE_MACAT_SOFTWARE_SYNC,
     TASK_CODE_POLISH,
     TASK_CODE_RATE,
     TASK_CODE_RED_FLOWER,
@@ -72,6 +73,7 @@ from app.services.scheduler.rate_task import RateTask
 from app.services.scheduler.red_flower_task import RedFlowerTask
 from app.services.scheduler.redelivery_task import RedeliveryTask
 from app.services.scheduler.scheduled_publish_task import scheduled_publish_task_service
+from app.services.scheduler.macat_sync_task import macat_sync_task_service
 from app.services.scheduler.security_frequency_task import (
     security_frequency_task_service,
 )
@@ -122,6 +124,7 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         self._image_cleanup_task_handle: Optional[asyncio.Task] = None
         self._auto_relist_task_handle: Optional[asyncio.Task] = None
         self._scheduled_publish_task_handle: Optional[asyncio.Task] = None
+        self._macat_sync_task_handle: Optional[asyncio.Task] = None
         self._security_frequency_task_handle: Optional[asyncio.Task] = None
         self._redelivery_task = RedeliveryTask()
         self._rate_task = RateTask()
@@ -148,6 +151,7 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         self._image_cleanup_task = image_cleanup_task_service
         self._auto_relist_task = auto_relist_task_service
         self._scheduled_publish_task = scheduled_publish_task_service
+        self._macat_sync_task = macat_sync_task_service
         self._security_frequency_task = security_frequency_task_service
     
     @classmethod
@@ -184,6 +188,7 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         await self.reload_task_config(TASK_CODE_IMAGE_CLEANUP)
         await self.reload_task_config(TASK_CODE_AUTO_RELIST)
         await self.reload_task_config(TASK_CODE_SCHEDULED_PUBLISH)
+        await self.reload_task_config(TASK_CODE_MACAT_SOFTWARE_SYNC)
         await self.reload_task_config(SECURITY_TASK_CODE)
     
     def start(self) -> None:
@@ -225,6 +230,9 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         self._auto_relist_task_handle = asyncio.create_task(self._run_auto_relist_loop())
         self._scheduled_publish_task_handle = asyncio.create_task(self._run_interval_task_loop(
             TASK_CODE_SCHEDULED_PUBLISH, '商品定时发布', self._scheduled_publish_task,
+            default_interval=60, default_enabled=True))
+        self._macat_sync_task_handle = asyncio.create_task(self._run_interval_task_loop(
+            TASK_CODE_MACAT_SOFTWARE_SYNC, 'Mac软件版本自动同步', self._macat_sync_task,
             default_interval=60, default_enabled=True))
         self._security_frequency_task_handle = asyncio.create_task(self._run_interval_task_loop(
             SECURITY_TASK_CODE, '安全频率限制', self._security_frequency_task,
@@ -315,6 +323,9 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         if self._scheduled_publish_task_handle:
             self._scheduled_publish_task_handle.cancel()
             self._scheduled_publish_task_handle = None
+        if self._macat_sync_task_handle:
+            self._macat_sync_task_handle.cancel()
+            self._macat_sync_task_handle = None
         if self._security_frequency_task_handle:
             self._security_frequency_task_handle.cancel()
             self._security_frequency_task_handle = None
@@ -406,6 +417,9 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         elif task_code == TASK_CODE_SCHEDULED_PUBLISH:
             logger.info("[定时任务调度] 手动触发商品定时发布任务")
             await self._scheduled_publish_task.execute()
+        elif task_code == TASK_CODE_MACAT_SOFTWARE_SYNC:
+            logger.info("[定时任务调度] 手动触发Mac软件版本自动同步任务")
+            await self._macat_sync_task.execute(force=True)
         elif task_code == SECURITY_TASK_CODE:
             logger.info("[定时任务调度] 手动触发安全频率限制任务")
             if owner_id is None:

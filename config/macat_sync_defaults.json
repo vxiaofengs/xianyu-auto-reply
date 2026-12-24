@@ -1,0 +1,23 @@
+{
+  "_comment": "macat.vip 软件版本自动同步默认配置（新电脑首次初始化时自动加载；密码与 Cookie 不入库，请在管理后台填写或通过环境变量 MACAT_USERNAME / MACAT_PASSWORD 提供）",
+  "enabled": true,
+  "schedule_start_hour": 10,
+  "schedule_end_hour": 11,
+  "notify_channel_id": null,
+  "items": {
+    "1071807136181": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/66571.html" },
+    "1102766813075": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/65814.html" },
+    "1102763337693": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/66924.html" },
+    "1100703095739": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/19846.html" },
+    "1102765505043": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/66876.html" },
+    "1103852676722": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/57004.html" },
+    "1101649106221": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/47890.html" },
+    "1100704527373": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/59523.html" },
+    "1099123263874": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/67225.html" },
+    "1068107106227": { "enabled": true, "search_keyword": "", "macat_post_url": "" },
+    "1094169867642": { "enabled": false, "search_keyword": "", "macat_post_url": "" },
+    "1101901334432": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/25529.html" },
+    "1101112787836": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/67327.html" },
+    "1101192911064": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/15573.html" }
+  }
+}

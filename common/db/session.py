@@ -171,6 +171,19 @@ def _compile_sql_with_params(statement, parameters):
 #   降低对远程库的常驻连接数（上千账号大多时间空闲时尤其有用）；
 # - connect_args.connect_timeout：限制 TCP 建连耗时，远程库不可达时快速失败而不是无限阻塞，
 #   从而让连接尽快归还连接池，缓解 "QueuePool limit ... reached" 连接池打满问题。
+def build_async_connect_args(connect_timeout: int | None = None) -> dict:
+    """构造 asyncmy 连接参数，兼容 asyncmy>=0.3.0 默认关闭公钥拉取的变更。"""
+    args = {"connect_timeout": connect_timeout if connect_timeout is not None else settings.db_connect_timeout}
+    try:
+        import inspect
+        import asyncmy
+        if "allow_public_key_retrieval" in inspect.signature(asyncmy.connect).parameters:
+            args["allow_public_key_retrieval"] = True
+    except Exception:
+        pass
+    return args
+
+
 async_engine = create_async_engine(
     settings.async_database_url,
     echo=False,  # 关闭SQL输出
@@ -181,7 +194,7 @@ async_engine = create_async_engine(
     pool_timeout=settings.db_pool_timeout,
     pool_recycle=settings.db_pool_recycle,
     pool_use_lifo=settings.db_pool_use_lifo,
-    connect_args={"connect_timeout": settings.db_connect_timeout},
+    connect_args=build_async_connect_args(),
 )
 
 

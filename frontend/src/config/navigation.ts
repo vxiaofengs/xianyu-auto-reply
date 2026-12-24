@@ -88,6 +88,7 @@ export const mainNavItems: NavEntry[] = [
   { key: 'accounts', icon: Users, label: '账号管理', path: '/accounts' },
   { key: 'online-chat-new', icon: MessageSquare, label: '在线聊天', path: '/online-chat-new' },
   { key: 'items', icon: Package, label: '商品管理', path: '/items' },
+  { key: 'macat-sync', icon: Repeat, label: '软件版本同步', path: '/macat-sync' },
   { key: 'cards', icon: Ticket, label: '卡券管理', path: '/cards' },
   { key: 'orders', icon: ShoppingCart, label: '订单管理', path: '/orders' },
   {

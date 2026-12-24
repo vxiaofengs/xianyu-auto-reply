@@ -233,5 +233,9 @@ api_router.include_router(version.router, tags=["版本检测"])  # 已定义pre
 # 在线安装（公开入口，无需登录，按访客会话隔离安装任务和日志）
 api_router.include_router(online_install.router, tags=["在线安装"])
 
+# Mac 软件版本自动同步（macat.vip）
+from . import macat_sync  # noqa: E402
+api_router.include_router(macat_sync.router, tags=["Mac软件版本同步"])
+
 
 __all__ = ["api_router"]
