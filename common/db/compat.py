@@ -762,6 +762,33 @@ class DBManagerCompat:
 
         return self._run_async(_query) or ""
 
+    def get_item_title(self, account_id: str, item_id: Optional[str]) -> str:
+        """按 item_id 查询商品标题（优先匹配当前账号，兜底按 item_id 查）。"""
+        if not item_id or item_id == "unknown":
+            return ""
+
+        async def _query(session_maker):
+            async with session_maker() as session:
+                stmt = (
+                    select(XYCatalogItem.title)
+                    .join(XYAccount, XYAccount.id == XYCatalogItem.account_pk)
+                    .where(XYAccount.account_id == account_id, XYCatalogItem.item_id == str(item_id))
+                    .limit(1)
+                )
+                title = (await session.execute(stmt)).scalar_one_or_none()
+                if title:
+                    return str(title).strip()
+                fallback_stmt = (
+                    select(XYCatalogItem.title)
+                    .where(XYCatalogItem.item_id == str(item_id))
+                    .order_by(XYCatalogItem.id.desc())
+                    .limit(1)
+                )
+                fallback = (await session.execute(fallback_stmt)).scalar_one_or_none()
+                return str(fallback).strip() if fallback else ""
+
+        return self._run_async(_query) or ""
+
     def update_order_yifan_status(self, order_id: str, **kwargs) -> bool:
         """更新订单亦凡状态"""
         async def _update(session_maker):

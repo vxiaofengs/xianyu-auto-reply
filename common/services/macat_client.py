@@ -25,7 +25,7 @@ PAN_HOST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("baidu", re.compile(r"pan\.baidu\.com|yun\.baidu\.com", re.I)),
     ("quark", re.compile(r"pan\.quark\.cn", re.I)),
     ("aliyun", re.compile(r"(?:www\.)?(?:aliyundrive|alipan)\.com", re.I)),
-    ("123pan", re.compile(r"(?:www\.)?(?:123pan|123684|123865|123912)\.com", re.I)),
+    ("123pan", re.compile(r"(?:[a-z0-9.-]*\.)?(?:123pan|123684|123865|123912)\.(?:com|cn)", re.I)),
     ("ctfile", re.compile(r"(?:url\d+\.|t00y\.|ctfile\.)(?:ctfile\.com|com)", re.I)),
     ("189", re.compile(r"cloud\.189\.cn", re.I)),
 ]
@@ -37,7 +37,7 @@ PAN_URL_REGEX = re.compile(
     r"|yun\.baidu\.com"
     r"|pan\.quark\.cn"
     r"|(?:www\.)?(?:aliyundrive|alipan)\.com"
-    r"|(?:www\.)?(?:123pan|123684|123865|123912)\.com"
+    r"|(?:[a-z0-9.-]*\.)?(?:123pan|123684|123865|123912)\.(?:com|cn)"
     r"|url\d+\.ctfile\.com"
     r"|cloud\.189\.cn"
     r")/[^\s\"'<>，。；、）)]+",

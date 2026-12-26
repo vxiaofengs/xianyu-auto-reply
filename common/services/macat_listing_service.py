@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.core.config import get_settings
 from common.services.macat_client import MacatClient, MacatSoftwareDetail
 from common.services.macat_sync_service import (
-    format_download_link,
+    build_default_card_text,
     get_or_create_config,
-    select_download_link,
+    select_download_links,
 )
 
 POSTER_SUBDIR = "macat_listing"
@@ -103,15 +103,19 @@ def build_listing_copy(detail: MacatSoftwareDetail) -> dict[str, Any]:
         "如您认为本店宝贝侵权，请如实告知，本店将立即下架相关宝贝"
     )
 
-    chosen_dl = select_download_link(detail.downloads, "lanzou")
-    dl_line = format_download_link(chosen_dl) if chosen_dl else "（请填入网盘下载地址与密码）"
+    chosen_dls = select_download_links(detail.downloads)
+    primary_dl = chosen_dls[0] if chosen_dls else None
     card_content = (
-        "🔥 自动发货｜下单后及时处理\n"
-        "📌 拍前请查看商品详情，按照说明操作使用；一个订单对应一次服务。\n"
-        "⏰ 客服在线：09:00-24:00，夜间可留言，看到后及时回复。\n\n"
-        f"下载地址：{dl_line}\n\n\n"
-        "💡💡如遇弹窗提示软件已损坏或者无法安装，是三方软件安装包的正常提示，需要开启相关安全权限，"
-        "具体可参考 https://www.macat.vip/496.html 中详细指引哈"
+        build_default_card_text(chosen_dls)
+        if chosen_dls
+        else (
+            "🔥 自动发货｜下单后及时处理\n"
+            "📌 拍前请查看商品详情，按照说明操作使用；一个订单对应一次服务。\n"
+            "⏰ 客服在线：09:00-24:00，夜间可留言，看到后及时回复。\n\n"
+            "下载地址：（请填入网盘下载地址与密码）\n\n\n"
+            "💡💡如遇弹窗提示软件已损坏或者无法安装，是三方软件安装包的正常提示，需要开启相关安全权限，"
+            "具体可参考 https://www.macat.vip/496.html 中详细指引哈"
+        )
     )
 
     # 凑齐 4 条功能亮点用于 2x2 功能介绍卡片（过滤其中的网址）
@@ -150,8 +154,8 @@ def build_listing_copy(detail: MacatSoftwareDetail) -> dict[str, Any]:
         "screenshots": detail.screenshots,
         "post_url": detail.post_url,
         "post_title": detail.post_title,
-        "download_url": chosen_dl.url if chosen_dl else "",
-        "download_pwd": chosen_dl.pwd if chosen_dl else "",
+        "download_url": primary_dl.url if primary_dl else "",
+        "download_pwd": primary_dl.pwd if primary_dl else "",
     }
 
 

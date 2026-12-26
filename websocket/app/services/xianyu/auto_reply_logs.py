@@ -322,12 +322,21 @@ class AutoReplyLogsMixin:
             if not display_sender or is_system_status_title(display_sender):
                 display_sender = f"闲鱼买家({send_user_id})" if (send_user_id and send_user_id != "unknown") else "闲鱼买家"
 
+            item_title = ""
+            if item_id:
+                try:
+                    item_title = db_manager.get_item_title(self.cookie_id, item_id)
+                except Exception:
+                    pass
+
             # 构建通知内容
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id
             notification_content = "【闲鱼消息】\n"
             notification_content += f"闲鱼账号: {account_desc}\n"
             notification_content += f"发送者: {display_sender}\n"
             notification_content += f"消息: {send_message}\n"
+            if item_title:
+                notification_content += f"商品名称: {item_title}\n"
             if item_id:
                 notification_content += f"商品ID: {item_id}\n"
             notification_content += f"时间: {msg_time}"
@@ -338,6 +347,7 @@ class AutoReplyLogsMixin:
                 "buyer_nick": display_sender,
                 "buyer_id": send_user_id or "未知",
                 "message": send_message or "",
+                "item_title": item_title or "未知",
                 "item_id": item_id or "未知",
                 "chat_id": chat_id or "未知",
                 "time": msg_time or time.strftime('%Y-%m-%d %H:%M:%S'),

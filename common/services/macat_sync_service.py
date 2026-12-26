@@ -53,6 +53,19 @@ def _load_default_config_file() -> dict[str, Any]:
         logger.warning(f"[macat_sync] 读取默认配置文件失败: {exc}")
     return {}
 
+MAX_CARD_PAN_LINKS = 2
+
+PAN_PRIORITY: dict[str, int] = {
+    "lanzou": 0,
+    "baidu": 1,
+    "quark": 2,
+    "123pan": 3,
+    "aliyun": 4,
+    "189": 5,
+    "ctfile": 6,
+    "other": 7,
+}
+
 PAN_LABELS: dict[str, str] = {
     "lanzou": "蓝奏云",
     "baidu": "百度网盘",
@@ -63,6 +76,17 @@ PAN_LABELS: dict[str, str] = {
     "189": "天翼云盘",
     "other": "网盘",
 }
+
+
+def format_pan_labels(pan_types: str | list[str]) -> str:
+    """将网盘类型标识（单个或 '+' 拼接）格式化为可读中文名称。"""
+    if isinstance(pan_types, str):
+        parts = [p.strip() for p in pan_types.split("+") if p.strip()]
+    else:
+        parts = [str(p).strip() for p in pan_types if str(p).strip()]
+    if not parts:
+        return "网盘"
+    return " + ".join(PAN_LABELS.get(p, "网盘") for p in parts)
 
 
 async def _dispatch_to_user_channels(
@@ -111,7 +135,7 @@ async def send_macat_update_notification(
         "",
     ]
     for idx, u in enumerate(updates, start=1):
-        pan_label = PAN_LABELS.get(str(u.get("pan_type") or ""), "网盘")
+        pan_label = format_pan_labels(str(u.get("pan_type") or ""))
         card_state = f"已更新（{pan_label}）" if u.get("card_updated") else f"已是最新链接（{pan_label}）"
         lines.append(f"{idx}. {u.get('old_title') or u.get('item_id')}")
         lines.append(f"   版本：{u.get('old_version') or '未知'} -> {u.get('new_version')}")
@@ -223,22 +247,43 @@ def format_card_name(card_name: str, item_title: str, new_version: str) -> str:
     return f"{base} {new_version}".strip()[:255]
 
 
+def select_download_links(
+    downloads: list[DownloadLink],
+    *,
+    max_count: int = MAX_CARD_PAN_LINKS,
+) -> list[DownloadLink]:
+    """按优先级（蓝奏云 > 百度 > 夸克 > 其他）挑选最多 max_count 个不同网盘的下载链接。"""
+    if not downloads or max_count <= 0:
+        return []
+    ranked = sorted(
+        enumerate(downloads),
+        key=lambda item: (PAN_PRIORITY.get(item[1].pan_type, 99), item[0]),
+    )
+    selected: list[DownloadLink] = []
+    seen_types: set[str] = set()
+    for _, dl in ranked:
+        if not dl.url:
+            continue
+        if dl.pan_type in seen_types:
+            continue
+        seen_types.add(dl.pan_type)
+        selected.append(dl)
+        if len(selected) >= max_count:
+            break
+    return selected
+
+
 def select_download_link(
     downloads: list[DownloadLink],
     preferred_pan_type: str = "",
 ) -> Optional[DownloadLink]:
-    """优先匹配原卡券所使用的网盘类型，找不到则回退首个可用网盘。"""
-    if not downloads:
-        return None
-    if preferred_pan_type:
-        for dl in downloads:
-            if dl.pan_type == preferred_pan_type:
-                return dl
-    return downloads[0]
+    """兼容旧调用：按默认优先级返回首选网盘链接。"""
+    links = select_download_links(downloads, max_count=1)
+    return links[0] if links else None
 
 
 def format_download_link(dl: DownloadLink) -> str:
-    """格式化网盘地址与提取码（百度网盘内联 ?pwd=，其他网盘附带 密码：xxx）。"""
+    """格式化单个网盘地址与提取码（百度网盘内联 ?pwd=，其他网盘附带 密码：xxx）。"""
     url = dl.url.strip()
     pwd = (dl.pwd or "").strip()
     if not pwd:
@@ -251,40 +296,78 @@ def format_download_link(dl: DownloadLink) -> str:
     return f"{url}  密码：{pwd}"
 
 
-def build_default_card_text(dl: DownloadLink) -> str:
+def format_download_block(downloads: list[DownloadLink], *, include_prefix: bool = True) -> str:
+    """格式化 1~2 个网盘下载地址块（多网盘分行标注网盘名称，单网盘单行展示）。"""
+    valid = [dl for dl in downloads if dl and dl.url]
+    if not valid:
+        return "下载地址：" if include_prefix else ""
+    if len(valid) == 1:
+        line = format_download_link(valid[0])
+        return f"下载地址：{line}" if include_prefix else line
+    body = "\n".join(
+        f"{PAN_LABELS.get(dl.pan_type, '网盘')}：{format_download_link(dl)}"
+        for dl in valid
+    )
+    return f"下载地址：\n{body}" if include_prefix else body
+
+
+def build_default_card_text(downloads: DownloadLink | list[DownloadLink]) -> str:
     """按现有卡券统一格式生成新卡券的自动发货文本内容。"""
+    dl_list = [downloads] if isinstance(downloads, DownloadLink) else list(downloads)
     return (
         "🔥 自动发货｜下单后及时处理\n"
         "📌 拍前请查看商品详情，按照说明操作使用；一个订单对应一次服务。\n"
         "⏰ 客服在线：09:00-24:00，夜间可留言，看到后及时回复。\n\n"
-        f"下载地址：{format_download_link(dl)}\n\n\n"
+        f"{format_download_block(dl_list, include_prefix=True)}\n\n\n"
         "💡💡如遇弹窗提示软件已损坏或者无法安装，是三方软件安装包的正常提示，需要开启相关安全权限，"
         "具体可参考 https://www.macat.vip/496.html 中详细指引哈"
     )
 
 
-def update_card_download_text(text_content: str, new_dl: DownloadLink) -> tuple[str, bool]:
-    """仅更新卡券内容中的网盘下载地址与紧邻提取码/密码，保留其余全部文案与指引链接。"""
-    if not text_content or not new_dl.url:
+def count_card_pan_links(text_content: str) -> int:
+    """统计卡券文本中已包含的网盘链接数量。"""
+    if not text_content:
+        return 0
+    return len({m.group(0) for m in PAN_URL_REGEX.finditer(text_content)})
+
+
+def update_card_download_text(
+    text_content: str, new_downloads: DownloadLink | list[DownloadLink]
+) -> tuple[str, bool]:
+    """更新卡券内容中的网盘下载地址块（支持 1~2 个网盘），完整保留其余文案、安装说明与指引链接。"""
+    dl_list = [new_downloads] if isinstance(new_downloads, DownloadLink) else [d for d in new_downloads if d and d.url]
+    if not text_content or not dl_list:
         return text_content, False
 
-    m = PAN_URL_REGEX.search(text_content)
-    if not m:
+    line_sep = "\r\n" if "\r\n" in text_content else "\n"
+    lines = text_content.splitlines()
+    pan_line_indices = [i for i, ln in enumerate(lines) if PAN_URL_REGEX.search(ln)]
+    if not pan_line_indices:
         return text_content, False
 
-    start, end = m.start(), m.end()
-    # 检查同一行或紧邻下一行是否跟着「密码：xxxx / 提取码：xxxx」
-    tail = text_content[end:]
-    pwd_tail_m = re.match(
-        r"([ \t]*(?:\r?\n)?[ \t]*(?:密码|提取码|访问码)\s*[:：]?\s*[A-Za-z0-9]{3,16})",
-        tail,
+    first_idx = pan_line_indices[0]
+    last_idx = pan_line_indices[-1]
+    # 若紧跟在最后一个网盘行后面是单独一行的提取码/密码，一并纳入替换范围
+    if last_idx + 1 < len(lines) and re.match(
+        r"^\s*(?:密码|提取码|访问码)\s*[:：]?\s*[A-Za-z0-9]{3,16}\s*$",
+        lines[last_idx + 1],
         re.I,
-    )
-    if pwd_tail_m:
-        end += pwd_tail_m.end()
+    ):
+        last_idx += 1
 
-    formatted = format_download_link(new_dl)
-    updated = text_content[:start] + formatted + text_content[end:]
+    # 识别原有的「下载地址：」前缀（同行或上一行）
+    has_prefix = False
+    if re.match(r"^\s*下载地址\s*[:：]", lines[first_idx]):
+        has_prefix = True
+    elif first_idx > 0 and re.match(r"^\s*下载地址\s*[:：]?\s*$", lines[first_idx - 1]):
+        first_idx -= 1
+        has_prefix = True
+
+    replacement_lines = format_download_block(dl_list, include_prefix=has_prefix).split("\n")
+    new_lines = lines[:first_idx] + replacement_lines + lines[last_idx + 1 :]
+    updated = line_sep.join(new_lines)
+    if text_content.endswith(("\n", "\r\n")) and not updated.endswith(line_sep):
+        updated += line_sep
     return updated, (updated != text_content)
 
 
@@ -532,10 +615,13 @@ async def sync_single_item(
         hit_version = normalize_target_version(hit_title, extract_version(hit_title), current_version)
         existing_cards = await _find_item_cards(session, owner_id, item_id)
         needs_create_card = len(existing_cards) == 0
+        text_cards = [c for c in existing_cards if (c.type or "").lower() == "text" and c.text_content]
+        needs_pan_backfill = any(count_card_pan_links(c.text_content or "") < MAX_CARD_PAN_LINKS for c in text_cards)
 
-        # 快速路径：已有关联卡券且搜索结果标题表明无新版本时，顺手补齐默认回复后直接跳过详情页
+        # 快速路径：已有关联卡券、已有双网盘且无新版本时，顺手补齐默认回复后直接跳过详情页
         if (
             not needs_create_card
+            and not needs_pan_backfill
             and hit_version
             and not is_newer_version(hit_version, current_version)
             and not force_update
@@ -580,16 +666,16 @@ async def sync_single_item(
         mapping.last_detected_version = latest_version
         log_entry.new_version = latest_version
 
-        text_cards = [c for c in existing_cards if (c.type or "").lower() == "text" and c.text_content]
-        preferred_pan = detect_card_pan_type(text_cards[0].text_content) if text_cards else "lanzou"
-        chosen_dl = select_download_link(release.downloads, preferred_pan)
+        chosen_dls = select_download_links(release.downloads, max_count=MAX_CARD_PAN_LINKS)
+        primary_dl = chosen_dls[0] if chosen_dls else None
+        pan_type_code = "+".join(dl.pan_type for dl in chosen_dls)[:32]
 
-        if chosen_dl:
-            mapping.last_download_url = chosen_dl.url[:1000]
-            mapping.last_download_pwd = chosen_dl.pwd[:64]
-            log_entry.download_url = chosen_dl.url[:1000]
-            log_entry.download_pwd = chosen_dl.pwd[:64]
-            log_entry.pan_type = chosen_dl.pan_type
+        if primary_dl:
+            mapping.last_download_url = primary_dl.url[:1000]
+            mapping.last_download_pwd = primary_dl.pwd[:64]
+            log_entry.download_url = primary_dl.url[:1000]
+            log_entry.download_pwd = primary_dl.pwd[:64]
+            log_entry.pan_type = pan_type_code
 
         if not latest_version:
             msg = f"已匹配文章「{release.post_title}」，但未能提取版本号"
@@ -602,7 +688,7 @@ async def sync_single_item(
             return {"success": False, "status": "failed", "message": msg}
 
         has_new_version = is_newer_version(latest_version, current_version)
-        if not has_new_version and not needs_create_card and not force_update:
+        if not has_new_version and not needs_create_card and not needs_pan_backfill and not force_update:
             msg = f"已是最新版本（当前 {current_version or '未知'}，macat 最新 {latest_version}）"
             mapping.last_status = "up_to_date"
             mapping.last_message = msg
@@ -618,14 +704,20 @@ async def sync_single_item(
                 "latest_version": latest_version,
                 "post_url": release.post_url,
                 "post_title": release.post_title,
-                "download_url": chosen_dl.url if chosen_dl else "",
-                "download_pwd": chosen_dl.pwd if chosen_dl else "",
+                "download_url": primary_dl.url if primary_dl else "",
+                "download_pwd": primary_dl.pwd if primary_dl else "",
             }
 
         if dry_run:
-            dl_info = format_download_link(chosen_dl) if chosen_dl else ("需登录 macat.vip 获取" if release.needs_login else "未解析到网盘链接")
+            dl_info = (
+                " | ".join(f"{PAN_LABELS.get(dl.pan_type, '网盘')}：{format_download_link(dl)}" for dl in chosen_dls)
+                if chosen_dls
+                else ("需登录 macat.vip 获取" if release.needs_login else "未解析到网盘链接")
+            )
             if needs_create_card:
                 msg = f"[试检] 未关联卡券，将自动创建并关联（版本 {latest_version}）；下载地址：{dl_info}"
+            elif not has_new_version and needs_pan_backfill:
+                msg = f"[试检] 版本已是最新（{latest_version}），将补充/优化双网盘地址：{dl_info}"
             else:
                 msg = f"[试检] 发现新版本 {current_version or '无'} -> {latest_version}；下载地址：{dl_info}"
             mapping.last_status = "pending"
@@ -639,13 +731,13 @@ async def sync_single_item(
                 "latest_version": latest_version,
                 "post_url": release.post_url,
                 "post_title": release.post_title,
-                "download_url": chosen_dl.url if chosen_dl else "",
-                "download_pwd": chosen_dl.pwd if chosen_dl else "",
+                "download_url": primary_dl.url if primary_dl else "",
+                "download_pwd": primary_dl.pwd if primary_dl else "",
                 "needs_login": release.needs_login,
             }
 
         # 正式更新/建卡：若未拿到下载地址，中止操作避免数据不完整
-        if (text_cards or needs_create_card) and not chosen_dl:
+        if (text_cards or needs_create_card) and not chosen_dls:
             reason = "macat.vip 未登录或账号无下载权限，无法获取网盘地址" if release.needs_login else "未能从文章中解析到网盘下载地址"
             action_label = "需要自动创建卡券" if needs_create_card else f"发现新版本 {latest_version}"
             msg = f"{action_label}，但{reason}，已跳过"
@@ -657,11 +749,11 @@ async def sync_single_item(
             await session.commit()
             return {"success": False, "status": "failed", "message": msg}
 
-        # 2. 无卡券则自动创建并关联（随机 1~8 秒延时）；有卡券且有版本更新则更新已有卡券；同步补齐默认回复
+        # 2. 无卡券则自动创建并关联（随机 1~8 秒延时）；有卡券则按版本更新或补充双网盘；同步补齐默认回复
         card_updated = False
         card_created_name = ""
         card_delay = 0
-        if needs_create_card and chosen_dl:
+        if needs_create_card and chosen_dls:
             new_card_name = format_card_name("", item_title, latest_version)
             card_delay = random.randint(1, 8)
             new_card = Card(
@@ -672,7 +764,7 @@ async def sync_single_item(
                 enabled=True,
                 is_deleted=False,
                 delay_seconds=card_delay,
-                text_content=build_default_card_text(chosen_dl),
+                text_content=build_default_card_text(chosen_dls),
             )
             session.add(new_card)
             await session.flush()
@@ -688,18 +780,42 @@ async def sync_single_item(
             )
             card_updated = True
             card_created_name = new_card_name
-        elif chosen_dl and text_cards and (has_new_version or force_update):
+        elif chosen_dls and text_cards and (has_new_version or force_update or needs_pan_backfill):
             for card in text_cards:
-                new_text, changed = update_card_download_text(card.text_content or "", chosen_dl)
+                new_text, changed = update_card_download_text(card.text_content or "", chosen_dls)
                 if changed:
                     card.text_content = new_text
                     card_updated = True
-                new_card_name = format_card_name(card.name or "", item_title, latest_version)
-                if new_card_name and new_card_name != (card.name or ""):
-                    card.name = new_card_name
-                    card_updated = True
+                if has_new_version or force_update:
+                    new_card_name = format_card_name(card.name or "", item_title, latest_version)
+                    if new_card_name and new_card_name != (card.name or ""):
+                        card.name = new_card_name
+                        card_updated = True
 
         reply_created = await _ensure_item_default_reply(session, item)
+
+        # 若仅触发了双网盘补充检查但实际未产生变更（例如该软件在站点本身只有 1 个相同网盘），记为已最新
+        if not has_new_version and not needs_create_card and not card_updated and not force_update:
+            msg = f"已是最新版本（当前 {current_version or '未知'}，macat 最新 {latest_version}）"
+            if reply_created:
+                msg += "，已自动补齐默认回复"
+            mapping.last_status = "up_to_date"
+            mapping.last_message = msg
+            log_entry.status = "up_to_date"
+            log_entry.message = msg
+            session.add(log_entry)
+            await session.commit()
+            return {
+                "success": True,
+                "status": "up_to_date",
+                "message": msg,
+                "current_version": current_version,
+                "latest_version": latest_version,
+                "post_url": release.post_url,
+                "post_title": release.post_title,
+                "download_url": primary_dl.url if primary_dl else "",
+                "download_pwd": primary_dl.pwd if primary_dl else "",
+            }
 
         # 计算建议修改的新标题（仅当有版本更新时需要通知去改闲鱼商品标题）
         new_title = (
@@ -734,14 +850,14 @@ async def sync_single_item(
                 "new_version": latest_version,
                 "old_title": item_title,
                 "new_title": new_title,
-                "pan_type": chosen_dl.pan_type if chosen_dl else "",
+                "pan_type": pan_type_code,
                 "card_updated": False,
                 "notified": False,
             }
 
         notified = False
         notify_msg = ""
-        # 仅在有新版本升级时发改标题提醒（若只是新上架且已是最新版的商品补建卡券，不打扰）
+        # 仅在有新版本升级时发改标题提醒（补建卡券或补充双网盘不打扰）
         if send_notify and has_new_version:
             notified, notify_msg = await send_macat_update_notification(
                 session,
@@ -753,7 +869,7 @@ async def sync_single_item(
                         "new_title": new_title,
                         "old_version": current_version,
                         "new_version": latest_version,
-                        "pan_type": chosen_dl.pan_type if chosen_dl else "",
+                        "pan_type": pan_type_code,
                         "card_updated": card_updated,
                     }
                 ],
@@ -761,15 +877,17 @@ async def sync_single_item(
             )
 
         log_entry.xianyu_synced = notified
-        pan_label = PAN_LABELS.get(chosen_dl.pan_type if chosen_dl else "", "网盘")
+        pan_label = format_pan_labels(pan_type_code)
         reply_note = "，已自动配置默认回复" if reply_created else ""
         if card_created_name and not has_new_version:
             msg = f"已自动创建并关联卡券「{card_created_name}」（{pan_label}，延时 {card_delay} 秒）{reply_note}"
+        elif not has_new_version and card_updated:
+            msg = f"已补充/更新卡券网盘地址（{pan_label}）{reply_note}"
         else:
             card_desc = (
-                f"已自动创建并关联卡券「{card_created_name}」（延时 {card_delay} 秒）"
+                f"已自动创建并关联卡券「{card_created_name}」（{pan_label}，延时 {card_delay} 秒）"
                 if card_created_name
-                else ("卡券已更新" if card_updated else ("卡券已是最新链接" if text_cards else "未关联卡券"))
+                else (f"卡券已更新（{pan_label}）" if card_updated else ("卡券已是最新链接" if text_cards else "未关联卡券"))
             )
             notify_desc = f"，{notify_msg}" if notify_msg else ""
             msg = f"已更新 {current_version or '无'} -> {latest_version}（{card_desc}{reply_note}{notify_desc}）"
@@ -789,7 +907,7 @@ async def sync_single_item(
             "new_version": latest_version,
             "old_title": item_title,
             "new_title": new_title,
-            "pan_type": chosen_dl.pan_type if chosen_dl else "",
+            "pan_type": pan_type_code,
             "card_updated": card_updated,
             "card_created": bool(card_created_name),
             "has_new_version": has_new_version,

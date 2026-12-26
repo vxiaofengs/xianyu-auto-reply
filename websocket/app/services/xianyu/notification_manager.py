@@ -93,13 +93,21 @@ class NotificationManager:
             except Exception as e:
                 logger.warning(f"获取账号详情失败: {e}")
 
-            # 构建通知内容（与旧框架保持一致）
+            item_title = ""
+            if item_id:
+                try:
+                    item_title = db_manager.get_item_title(self.cookie_id, item_id)
+                except Exception:
+                    pass
+
+            # 构建通知内容
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id
+            item_title_line = f"商品名称: {item_title}\n" if item_title else ""
             notification_msg = f"🚨 接收消息通知\n\n" \
                              f"闲鱼账号: {account_desc}\n" \
                              f"买家: {send_user_name} (ID: {send_user_id})\n" \
+                             f"{item_title_line}" \
                              f"商品ID: {item_id or '未知'}\n" \
-                             f"聊天ID: {chat_id or '未知'}\n" \
                              f"消息内容: {send_message}\n" \
                              f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
 
@@ -115,6 +123,7 @@ class NotificationManager:
                     "buyer_nick": send_user_name or "未知",
                     "buyer_id": send_user_id or "未知",
                     "message": send_message or "",
+                    "item_title": item_title or "未知",
                     "item_id": item_id or "未知",
                     "chat_id": chat_id or "未知",
                     "time": time.strftime('%Y-%m-%d %H:%M:%S'),
@@ -194,15 +203,23 @@ class NotificationManager:
 
             buyer_nick = buyer_nick or "闲鱼买家"
 
+            item_title = ""
+            if item_id:
+                try:
+                    item_title = db_manager.get_item_title(self.cookie_id, item_id)
+                except Exception:
+                    pass
+
             # 构建通知内容
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id
+            item_title_line = f"商品名称: {item_title}\n" if item_title else ""
             notification_message = f"🚨 自动发货通知\n\n" \
                                  f"闲鱼账号: {account_desc}\n" \
                                  f"买家: {buyer_nick} (ID: {send_user_id or '未知'})\n" \
                                  f"订单金额: {amount}\n" \
                                  f"购买数量: {quantity}\n" \
+                                 f"{item_title_line}" \
                                  f"商品ID: {item_id or '未知'}\n" \
-                                 f"聊天ID: {chat_id or '未知'}\n" \
                                  f"结果: {error_message}\n" \
                                  f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n" \
                                  f"请及时处理！"
@@ -219,6 +236,7 @@ class NotificationManager:
                     "buyer_nick": buyer_nick,
                     "buyer_id": send_user_id or "未知",
                     "message": "",
+                    "item_title": item_title or "未知",
                     "item_id": item_id or "未知",
                     "chat_id": chat_id or "未知",
                     "time": time.strftime('%Y-%m-%d %H:%M:%S'),
