@@ -411,7 +411,7 @@ async def get_or_create_config(session: AsyncSession, owner_id: int) -> MacatSyn
 
 
 DEFAULT_REPLY_FALLBACK_CONTENT = (
-    "自动发货，安装包非激活码，永久可用，可直接下单，相关软件系统兼容信息可查阅官网介绍~"
+    "自动发货，安装包非激活码，当前版本系统兼容下，永久可用，不支持自动更新，请关闭软件的自动更新，可直接下单，相关软件系统兼容信息可查阅官网介绍~"
 )
 
 
