@@ -28,6 +28,7 @@ const DataOverview = React.lazy(() => import('@/pages/data_analysis/DataOverview
 const Accounts = React.lazy(() => import('@/pages/accounts/Accounts').then(m => ({ default: m.Accounts })))
 const Items = React.lazy(() => import('@/pages/items/Items').then(m => ({ default: m.Items })))
 const MacatSyncPage = React.lazy(() => import('@/pages/macat-sync/MacatSyncPage').then(m => ({ default: m.MacatSyncPage })))
+const MacatListingPage = React.lazy(() => import('@/pages/macat-sync/MacatListingPage').then(m => ({ default: m.MacatListingPage })))
 const Orders = React.lazy(() => import('@/pages/orders/Orders').then(m => ({ default: m.Orders })))
 const Keywords = React.lazy(() => import('@/pages/keywords/Keywords').then(m => ({ default: m.Keywords })))
 const About = React.lazy(() => import('@/pages/about/About').then(m => ({ default: m.About })))
@@ -354,6 +355,7 @@ function App() {
             <Route path="accounts/shared-scan" element={<SharedScanManager />} />
             <Route path="items" element={<Items />} />
             <Route path="macat-sync" element={<MacatSyncPage />} />
+            <Route path="macat-listing" element={<MacatListingPage />} />
             <Route path="orders" element={<Orders />} />
             <Route path="keywords" element={<Keywords />} />
             <Route path="message-logs" element={<AutoReplyLogs />} />

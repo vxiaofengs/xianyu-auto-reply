@@ -34,6 +34,15 @@ class MacatSyncConfig(Base):
     notify_channel_id: Mapped[Optional[int]] = mapped_column(
         BigInteger, nullable=True, comment="通知渠道ID（空表示发送给所有已启用渠道）"
     )
+    ark_api_key: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", comment="火山方舟豆包生图 API Key"
+    )
+    ark_model: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="doubao-seedream-3-0-t2i-250415", comment="豆包生图模型或接入点ID"
+    )
+    ark_base_url: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="https://ark.cn-beijing.volces.com/api/v3", comment="火山方舟 API Base URL"
+    )
     next_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, comment="下次随机计划执行时间")
     last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, comment="上次执行时间")
     last_run_status: Mapped[str] = mapped_column(String(32), nullable=False, default="idle", comment="上次执行状态")

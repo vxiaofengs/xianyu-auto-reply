@@ -34,23 +34,29 @@ async def ensure_macat_sync_tables(session: AsyncSession) -> None:
                 lambda sync_conn: MacatSyncLog.__table__.create(sync_conn, checkfirst=True)
             )
 
-        col_check = await session.execute(
-            text(
-                """
-                SELECT COUNT(*) FROM information_schema.COLUMNS
-                WHERE TABLE_SCHEMA = DATABASE()
-                  AND TABLE_NAME = 'xy_macat_sync_config'
-                  AND COLUMN_NAME = 'notify_channel_id'
-                """
-            )
-        )
-        if (col_check.scalar() or 0) == 0:
-            await session.execute(
+        # 幂等补充后续新增的配置列
+        extra_cols = [
+            ("notify_channel_id", "BIGINT NULL COMMENT '通知渠道ID（空表示发送给所有已启用渠道）'"),
+            ("ark_api_key", "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '火山方舟豆包生图 API Key'"),
+            ("ark_model", "VARCHAR(128) NOT NULL DEFAULT 'doubao-seedream-3-0-t2i-250415' COMMENT '豆包生图模型或接入点ID'"),
+            ("ark_base_url", "VARCHAR(255) NOT NULL DEFAULT 'https://ark.cn-beijing.volces.com/api/v3' COMMENT '火山方舟 API Base URL'"),
+        ]
+        for col_name, col_ddl in extra_cols:
+            col_check = await session.execute(
                 text(
-                    "ALTER TABLE xy_macat_sync_config "
-                    "ADD COLUMN notify_channel_id BIGINT NULL COMMENT '通知渠道ID（空表示发送给所有已启用渠道）'"
-                )
+                    """
+                    SELECT COUNT(*) FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'xy_macat_sync_config'
+                      AND COLUMN_NAME = :col_name
+                    """
+                ),
+                {"col_name": col_name},
             )
+            if (col_check.scalar() or 0) == 0:
+                await session.execute(
+                    text(f"ALTER TABLE xy_macat_sync_config ADD COLUMN {col_name} {col_ddl}")
+                )
 
         await session.execute(
             text(

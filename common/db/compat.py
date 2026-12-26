@@ -731,7 +731,37 @@ class DBManagerCompat:
                     'metadata_json': order.metadata_json,
                 }
         return self._run_async(_query)
-    
+
+    def get_buyer_nick_by_user_id(
+        self,
+        account_id: str,
+        buyer_id: Optional[str] = None,
+        chat_id: Optional[str] = None,
+    ) -> str:
+        """按 buyer_id 或 chat_id 从历史订单查询买家真实昵称。"""
+        if not buyer_id and not chat_id:
+            return ""
+
+        async def _query(session_maker):
+            async with session_maker() as session:
+                for col, val in ((XYOrder.buyer_id, buyer_id), (XYOrder.chat_id, chat_id)):
+                    if not val or val == "unknown":
+                        continue
+                    stmt = (
+                        select(XYOrder.buyer_fish_nick, XYOrder.buyer_nick)
+                        .where(XYOrder.account_id == account_id, col == str(val))
+                        .order_by(XYOrder.id.desc())
+                        .limit(5)
+                    )
+                    rows = (await session.execute(stmt)).all()
+                    for fish_nick, nick in rows:
+                        cand = (fish_nick or nick or "").strip()
+                        if cand:
+                            return cand
+                return ""
+
+        return self._run_async(_query) or ""
+
     def update_order_yifan_status(self, order_id: str, **kwargs) -> bool:
         """更新订单亦凡状态"""
         async def _update(session_maker):

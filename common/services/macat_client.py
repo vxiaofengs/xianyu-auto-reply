@@ -73,6 +73,27 @@ class MacatRelease:
     needs_login: bool = False
 
 
+@dataclass
+class MacatSoftwareDetail:
+    post_id: str
+    post_url: str
+    post_title: str
+    software_name: str
+    short_tagline: str
+    version: str
+    chip_support: str = ""
+    min_macos: str = ""
+    max_macos: str = ""
+    size: str = ""
+    language: str = ""
+    summary: str = ""
+    features: list[dict[str, str]] = field(default_factory=list)
+    cover_image: str = ""
+    screenshots: list[str] = field(default_factory=list)
+    downloads: list[DownloadLink] = field(default_factory=list)
+    needs_login: bool = False
+
+
 def detect_pan_type(url: str) -> str:
     """根据网盘 URL 判断网盘类型。"""
     if not url:
@@ -472,33 +493,12 @@ class MacatClient:
 
         return results
 
-    async def fetch_release(self, post_url: str, *, auto_relogin: bool = True) -> MacatRelease:
-        """抓取指定 macat.vip 文章的最新版本号与下载链接。"""
-        post_id_m = re.search(r"/(\d+)\.html", post_url)
-        post_id = post_id_m.group(1) if post_id_m else ""
-
-        resp = await self._client.get(post_url)
-        resp.raise_for_status()
-        page_html = resp.text
-
-        # 若页面仍提示登录后下载，且允许自动重登，则登录一次后重试
-        needs_login = "登录后下载" in page_html or 'class="btn btn-block btn-primary mb-3 login-btn"' in page_html
-        if needs_login and auto_relogin and self.username and self.password:
-            ok, msg = await self.login()
-            if ok:
-                resp = await self._client.get(post_url)
-                resp.raise_for_status()
-                page_html = resp.text
-                needs_login = "登录后下载" in page_html
-            else:
-                logger.warning(f"[macat] 自动登录失败: {msg}")
-
-        h1_m = re.search(r"<h1[^>]*>(.*?)</h1>", page_html, re.S | re.I)
-        post_title = re.sub(r"<[^>]+>", "", html_lib.unescape(h1_m.group(1))).strip() if h1_m else ""
-        version = extract_version(post_title)
-
-        # 收集下载区域 HTML：优先抓 shop-down widget，其次异步接口 get_async_shop_down，再兜底整页正文
+    async def _extract_page_downloads(
+        self, page_html: str, post_id: str, post_url: str, *, include_entry_fallback: bool = False
+    ) -> tuple[list[DownloadLink], bool]:
+        """从详情页侧边栏及异步接口提取并去重网盘下载链接，返回 (downloads, ajax_needs_login)。"""
         fragments: list[str] = []
+        ajax_needs_login: Optional[bool] = None
         widget_m = re.search(
             r'<div[^>]+class="[^"]*ripro-v2-widget-shop-down[^"]*"[^>]*>([\s\S]{0,6000}?)</div>\s*<div[^>]+id="custom_html',
             page_html,
@@ -521,9 +521,9 @@ class MacatClient:
                 if ajax_resp.status_code == 200 and ajax_resp.text.strip():
                     fragments.append(ajax_resp.text)
                     if "登录后下载" in ajax_resp.text:
-                        needs_login = True
+                        ajax_needs_login = True
                     elif PAN_URL_REGEX.search(ajax_resp.text) or "go?" in ajax_resp.text or "down" in ajax_resp.text:
-                        needs_login = False
+                        ajax_needs_login = False
             except Exception as exc:
                 logger.debug(f"[macat] get_async_shop_down 失败 post_id={post_id}: {exc}")
 
@@ -531,25 +531,255 @@ class MacatClient:
         for frag in fragments:
             downloads.extend(await self._extract_downloads_from_html(frag, post_url))
 
-        # 若侧边栏未解析到，再从文章主体中兜底提取（排除评论区）
-        if not downloads:
+        if include_entry_fallback and not downloads:
             entry_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>([\s\S]{0,40000})', page_html, re.I)
             if entry_m:
                 downloads.extend(await self._extract_downloads_from_html(entry_m.group(1), post_url))
 
-        # 去重
         deduped: list[DownloadLink] = []
         seen: set[str] = set()
         for dl in downloads:
             if dl.url not in seen:
                 seen.add(dl.url)
                 deduped.append(dl)
+        return deduped, bool(ajax_needs_login)
 
+    async def fetch_release(self, post_url: str, *, auto_relogin: bool = True) -> MacatRelease:
+        """抓取指定 macat.vip 文章的最新版本号与下载链接。"""
+        post_id_m = re.search(r"/(\d+)\.html", post_url)
+        post_id = post_id_m.group(1) if post_id_m else ""
+
+        resp = await self._client.get(post_url)
+        resp.raise_for_status()
+        page_html = resp.text
+
+        needs_login = "登录后下载" in page_html or 'class="btn btn-block btn-primary mb-3 login-btn"' in page_html
+        if needs_login and auto_relogin and self.username and self.password:
+            ok, msg = await self.login()
+            if ok:
+                resp = await self._client.get(post_url)
+                resp.raise_for_status()
+                page_html = resp.text
+                needs_login = "登录后下载" in page_html
+            else:
+                logger.warning(f"[macat] 自动登录失败: {msg}")
+
+        h1_m = re.search(r"<h1[^>]*>(.*?)</h1>", page_html, re.S | re.I)
+        post_title = re.sub(r"<[^>]+>", "", html_lib.unescape(h1_m.group(1))).strip() if h1_m else ""
+        version = extract_version(post_title)
+
+        deduped, ajax_needs_login = await self._extract_page_downloads(
+            page_html, post_id, post_url, include_entry_fallback=True
+        )
         return MacatRelease(
             post_id=post_id,
             post_url=post_url,
             post_title=post_title,
             version=version,
             downloads=deduped,
-            needs_login=needs_login and not deduped,
+            needs_login=(needs_login or ajax_needs_login) and not deduped,
+        )
+
+    async def search_posts(self, keyword: str, *, limit: int = 8) -> list[dict[str, str]]:
+        """搜索 macat.vip 并返回前 N 条候选文章列表（供用户选择或自动取最优）。"""
+        kw = (keyword or "").strip()
+        if not kw:
+            return []
+        url = f"{MACAT_BASE_URL}/?s={quote(kw)}"
+        resp = await self._client.get(url)
+        resp.raise_for_status()
+        page_html = resp.text
+
+        hits: dict[str, tuple[str, str]] = {}
+        for pat in (
+            r'<a[^>]+href="(https://www\.macat\.vip/(\d+)\.html)"[^>]*title="([^"]+)"',
+            r'<a[^>]+href="(https://www\.macat\.vip/(\d+)\.html)"[^>]*>([^<]{4,200})</a>',
+        ):
+            for m in re.finditer(pat, page_html, re.I):
+                post_url, post_id, raw_title = m.group(1), m.group(2), html_lib.unescape(m.group(3)).strip()
+                if post_id and raw_title and post_url not in hits:
+                    hits[post_url] = (post_id, raw_title)
+
+        scored: list[tuple[float, tuple[int, ...], int, dict[str, str]]] = []
+        for post_url, (post_id, post_title) in hits.items():
+            score = _score_search_hit(kw, post_title)
+            ver = extract_version(post_title)
+            scored.append(
+                (
+                    score,
+                    parse_version_tuple(ver),
+                    int(post_id) if post_id.isdigit() else 0,
+                    {
+                        "post_id": post_id,
+                        "post_url": post_url,
+                        "post_title": post_title,
+                        "version": ver,
+                    },
+                )
+            )
+        scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        return [item[3] for item in scored[:limit]]
+
+    async def fetch_software_detail(self, post_url: str, *, auto_relogin: bool = True) -> MacatSoftwareDetail:
+        """抓取 macat.vip 软件详情页的完整文案素材（名称、版本、兼容信息、简介、亮点、截图、网盘链接）。"""
+        post_id_m = re.search(r"/(\d+)\.html", post_url)
+        post_id = post_id_m.group(1) if post_id_m else ""
+
+        resp = await self._client.get(post_url)
+        resp.raise_for_status()
+        page_html = resp.text
+
+        needs_login = "登录后下载" in page_html or 'class="btn btn-block btn-primary mb-3 login-btn"' in page_html
+        if needs_login and auto_relogin and self.username and self.password:
+            ok, _ = await self.login()
+            if ok:
+                resp = await self._client.get(post_url)
+                resp.raise_for_status()
+                page_html = resp.text
+                needs_login = "登录后下载" in page_html
+
+        h1_m = re.search(r"<h1[^>]*>(.*?)</h1>", page_html, re.S | re.I)
+        post_title = re.sub(r"<[^>]+>", "", html_lib.unescape(h1_m.group(1))).strip() if h1_m else ""
+        version = extract_version(post_title)
+
+        # 从标题拆出软件名与一句话副标题
+        clean_title = re.sub(r"^[^\w\u4e00-\u9fff]+", "", post_title).strip()
+        ver_m = VERSION_REGEX.search(clean_title)
+        if ver_m and ver_m.start() >= 2:
+            raw_name = clean_title[: ver_m.start()].strip()
+            tail = clean_title[ver_m.end() :].strip()
+        else:
+            raw_name = clean_title
+            tail = ""
+        software_name = re.sub(r"\s+for\s*mac$", "", raw_name, flags=re.I).strip()
+        tail = re.sub(r"^[\(（]\d+[\)）]\s*", "", tail)
+        tail = re.sub(r"\b(?:fix\d*|beta\d*|rc\d*)\b", "", tail, flags=re.I)
+        tail = re.sub(r"中文破解版|英文破解版|中文激活版|汉化破解版|中文直装版|破解版|激活版|直装版|开源版", "", tail)
+        short_tagline = re.sub(r"\s+", " ", tail).strip(" -—/|")
+
+        # 解析侧边栏兼容信息（仅取 <ul class="infos"> 内部）
+        chip_support = ""
+        min_macos = ""
+        max_macos_num = 0
+        size = ""
+        language = ""
+        infos_m = re.search(r'<ul[^>]+class="infos"[^>]*>([\s\S]{0,4000}?)</ul>', page_html, re.I)
+        if infos_m:
+            for k_raw, v_raw in re.findall(
+                r'<li>\s*<p class="data-label">(.*?)</p>\s*<p class="info">(.*?)</p>\s*</li>',
+                infos_m.group(1),
+                re.S | re.I,
+            ):
+                k = re.sub(r"<[^>]+>", "", html_lib.unescape(k_raw)).strip()
+                v = re.sub(r"<[^>]+>", "", html_lib.unescape(v_raw)).strip()
+                if "芯片" in k:
+                    chip_support = v
+                elif "最低适配" in k:
+                    m_min = re.search(r"(\d+(?:\.\d+)?)", v)
+                    if m_min:
+                        min_macos = m_min.group(1)
+                elif "兼容" in k and "系统" in k and ("✅" in v or "支持" in v):
+                    m_sys = re.search(r"(\d+)", k)
+                    if m_sys:
+                        max_macos_num = max(max_macos_num, int(m_sys.group(1)))
+                elif "大小" in k:
+                    size = v
+                elif "语言" in k:
+                    language = v
+
+        # 封面图
+        cover_image = ""
+        hero_m = re.search(r'class="col-lg-4 img-box"[\s\S]{0,800}?(?:data-src|src)="(https?://[^"]+)"', page_html, re.I)
+        if hero_m:
+            cover_image = html_lib.unescape(hero_m.group(1)).strip()
+
+        # 正文提取：简介、功能亮点与截图（剔除广告/安装命令行/脚本）
+        summary = ""
+        features: list[dict[str, str]] = []
+        screenshots: list[str] = []
+        entry_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>([\s\S]{0,45000})', page_html, re.I)
+        if entry_m:
+            body_html = entry_m.group(1)
+            # 截断脚本/评论/相关文章
+            body_html = re.split(r'<div[^>]+class="[^"]*(?:websitebox|entry-footer|related-posts)[^"]*"', body_html, maxsplit=1)[0]
+            body_html = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", "", body_html, flags=re.I)
+
+            # 提取正文截图（排除广告域名与小图标）
+            raw_imgs = re.findall(r'(?:data-src|src)="(https?://[^"]+\.(?:png|jpg|jpeg|webp)(?:\?[^"]*)?)"', body_html, re.I)
+            for u in dict.fromkeys(raw_imgs):
+                u_clean = html_lib.unescape(u).strip()
+                if any(bad in u_clean.lower() for bad in ("meituan.net", "lizhi.shop", "avatar", "qrcode", "gif")):
+                    continue
+                if u_clean != cover_image:
+                    screenshots.append(u_clean)
+                if len(screenshots) >= 6:
+                    break
+
+            # 按段落抽取干净文本
+            plain = re.sub(r"<br\s*/?>|</p>|</li>|</h[1-6]>|</div>", "\n", body_html, flags=re.I)
+            plain = re.sub(r"<[^>]+>", "", html_lib.unescape(plain))
+            noise_kws = (
+                "荔枝数码", "软购商城", "正版购买", "正版只需要", "优惠减免", "AD广告",
+                "sudo ", "xattr", "com.apple.quarantine", "防盗版", "盗版弹窗", "如何关掉",
+                "文件路径", "/private/var", "/Users/", "免费试用已结束", "联系站长", "QQ：",
+                "破解版本", "弹窗", "报损坏", "等我修复", "打开终端", "阻止传入流量",
+            )
+            clean_lines: list[str] = []
+            for ln in plain.splitlines():
+                s = re.sub(r"\s+", " ", ln).strip()
+                if not s or len(s) < 4:
+                    continue
+                if any(nk in s for nk in noise_kws):
+                    continue
+                if s in ("应用介绍", "应用截图", "软件介绍", "功能特色", "软件特色", "功能介绍", "更新日志", "安装方法"):
+                    continue
+                s = re.sub(r"^马克喵搜集到的\s*", "", s)
+                clean_lines.append(s)
+
+            # 找第一段较长的描述作为核心简介
+            for ln in clean_lines:
+                if len(ln) >= 24 and not ln.startswith("注意"):
+                    summary = ln
+                    break
+            if not summary and clean_lines:
+                summary = clean_lines[0]
+
+            # 提取「短标题 + 下一行说明」形式的功能亮点（排除疑问句 FAQ）
+            i = 0
+            while i < len(clean_lines) - 1 and len(features) < 4:
+                cur = clean_lines[i]
+                nxt = clean_lines[i + 1]
+                if (
+                    2 <= len(cur) <= 18
+                    and not cur.endswith(("？", "?"))
+                    and len(nxt) >= 12
+                    and cur != summary
+                    and nxt != summary
+                ):
+                    if not re.match(r"^\d+[\.、]", cur):
+                        features.append({"title": cur.rstrip("：:"), "desc": nxt[:80]})
+                        i += 2
+                        continue
+                i += 1
+
+        dedup_dl, ajax_needs_login = await self._extract_page_downloads(page_html, post_id, post_url)
+
+        return MacatSoftwareDetail(
+            post_id=post_id,
+            post_url=post_url,
+            post_title=post_title,
+            software_name=software_name or post_title,
+            short_tagline=short_tagline,
+            version=version,
+            chip_support=chip_support,
+            min_macos=min_macos,
+            max_macos=str(max_macos_num) if max_macos_num else "",
+            size=size,
+            language=language,
+            summary=summary,
+            features=features,
+            cover_image=cover_image,
+            screenshots=screenshots,
+            downloads=dedup_dl,
+            needs_login=(needs_login or ajax_needs_login) and not dedup_dl,
         )

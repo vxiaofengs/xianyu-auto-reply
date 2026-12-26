@@ -160,18 +160,18 @@ class NotificationManager:
             except Exception as e:
                 logger.warning(f"获取账号详情失败: {e}")
 
-            buyer_nick = send_user_name or "未知"
+            from app.services.xianyu.message_handler import is_system_status_title
+
+            buyer_nick = "" if is_system_status_title(send_user_name) else (send_user_name or "").strip()
             amount = "未知"
             quantity = "未知"
             if order_id:
                 try:
                     order = db_manager.get_order_by_id(order_id, account_id=self.cookie_id)
                     if order:
-                        buyer_nick = (
-                            order.get("buyer_fish_nick")
-                            or order.get("buyer_nick")
-                            or buyer_nick
-                        )
+                        order_nick = (order.get("buyer_fish_nick") or order.get("buyer_nick") or "").strip()
+                        if order_nick and not is_system_status_title(order_nick):
+                            buyer_nick = order_nick
                         raw_amount = order.get("amount")
                         if raw_amount is not None:
                             amount = f"¥{Decimal(str(raw_amount)):.2f}"
@@ -181,6 +181,18 @@ class NotificationManager:
                     logger.warning(f"读取订单 {order_id} 的通知金额或数量失败: {self._safe_str(e)}")
                 except Exception as e:
                     logger.warning(f"读取订单 {order_id} 的通知信息失败: {self._safe_str(e)}")
+
+            if not buyer_nick or buyer_nick == "闲鱼买家":
+                try:
+                    hist_nick = db_manager.get_buyer_nick_by_user_id(
+                        self.cookie_id, buyer_id=send_user_id, chat_id=chat_id
+                    )
+                    if hist_nick and not is_system_status_title(hist_nick):
+                        buyer_nick = hist_nick
+                except Exception as e:
+                    logger.warning(f"查询历史订单买家昵称失败: {self._safe_str(e)}")
+
+            buyer_nick = buyer_nick or "闲鱼买家"
 
             # 构建通知内容
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id

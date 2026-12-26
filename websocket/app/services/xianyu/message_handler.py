@@ -19,6 +19,37 @@ from common.utils.xianyu_utils import decrypt
 from common.utils.xianyu_message_parser import decode_first_content, interpret_content
 
 
+_SYSTEM_STATUS_KEYWORDS = (
+    "等待你发货",
+    "等待买家付款",
+    "等待卖家发货",
+    "等待对方",
+    "买家已拍下",
+    "买家已付款",
+    "买家已收货",
+    "卖家已发货",
+    "我已拍下",
+    "我已付款",
+    "交易成功",
+    "交易关闭",
+    "确认收货",
+    "退款",
+    "待付款",
+    "待发货",
+    "已发货",
+    "已收货",
+    "评价",
+)
+
+
+def is_system_status_title(text: str) -> bool:
+    """判断 reminderTitle 是否为闲鱼订单/系统状态文案，避免误当买家昵称。"""
+    s = (text or "").strip()
+    if not s or s in ("系统", "未知", "unknown"):
+        return True
+    return any(kw in s for kw in _SYSTEM_STATUS_KEYWORDS)
+
+
 class MessageHandler:
     """消息处理器
     
@@ -50,6 +81,9 @@ class MessageHandler:
         self.message_debounce_delay = 3  # 秒
         self.message_debounce_lock = asyncio.Lock()
         
+        # 缓存每个 buyer_id 在普通聊天中出现过的真实昵称
+        self._user_nick_cache: Dict[str, str] = {}
+
         # 消息处理回调
         self._on_chat_message: Optional[Callable] = None
         self._on_system_message: Optional[Callable] = None
@@ -293,9 +327,12 @@ class MessageHandler:
                 # 普通聊天消息格式
                 send_user_id = message_10.get("senderUserId", "unknown")
                 reminder_content = message_10.get("reminderContent", "")
-                # 提取发送者名称（参照旧框架：优先使用senderNick，再用reminderTitle）
-                # 注意：需要检查空字符串
-                send_user_name = message_10.get("senderNick") or message_10.get("reminderTitle") or "系统"
+                # 提取发送者名称：优先 senderNick，过滤订单状态文案，命中真实昵称时写入缓存
+                send_user_name = self._resolve_sender_name(
+                    send_user_id,
+                    message_10.get("senderNick"),
+                    message_10.get("reminderTitle"),
+                )
 
                 # 解析真实消息内容（复用公共模块）。买家发图片时 reminderContent 只是
                 # 占位符 "[图片]"，这里从原始报文解码出真实图片 URL，并把 send_message
@@ -378,7 +415,11 @@ class MessageHandler:
             # 从message["4"]中提取消息内容（结构与标准消息的message["1"]["10"]相同）
             reminder_content = message_4.get("reminderContent", "")
             send_user_id = message_4.get("senderUserId", "unknown")
-            send_user_name = message_4.get("reminderTitle", "系统")
+            send_user_name = self._resolve_sender_name(
+                send_user_id,
+                message_4.get("senderNick"),
+                message_4.get("reminderTitle"),
+            )
             
             # 提取商品ID
             item_id = self._extract_item_id_from_card_update(message_4)
@@ -398,6 +439,24 @@ class MessageHandler:
             logger.error(f"【{self.cookie_id}】解析卡片更新消息失败: {safe_str(e)}")
             return None
     
+    def _resolve_sender_name(
+        self, send_user_id: str, sender_nick: Optional[str], reminder_title: Optional[str]
+    ) -> str:
+        """解析发送者真实昵称：过滤系统状态文案，优先复用该买家缓存昵称。"""
+        for cand in (sender_nick, reminder_title):
+            cleaned = (cand or "").strip()
+            if cleaned and not is_system_status_title(cleaned):
+                if send_user_id and send_user_id != "unknown":
+                    if len(self._user_nick_cache) > 5000:
+                        self._user_nick_cache.clear()
+                    self._user_nick_cache[str(send_user_id)] = cleaned
+                return cleaned
+        if send_user_id and send_user_id != "unknown":
+            cached = self._user_nick_cache.get(str(send_user_id))
+            if cached:
+                return cached
+        return "闲鱼买家"
+
     def _extract_item_id_from_card_update(self, message_4: dict) -> str:
         """从卡片更新消息的message["4"]中提取商品ID"""
         try:

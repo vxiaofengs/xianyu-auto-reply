@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
@@ -22,6 +22,13 @@ from common.models.user import User
 from common.models.xy_catalog_item import XYCatalogItem
 from common.schemas.common import ApiResponse
 from common.services.macat_client import extract_search_keywords, extract_version
+from common.services.macat_listing_service import (
+    DEFAULT_ARK_BASE_URL,
+    DEFAULT_ARK_MODEL,
+    generate_listing_kit,
+    render_listing_posters,
+    search_macat_candidates,
+)
 from common.services.macat_sync_service import (
     compute_next_random_run_at,
     detect_card_pan_type,
@@ -44,6 +51,9 @@ class MacatSyncConfigUpdate(BaseModel):
     notify_channel_id: Optional[int] = None
     clear_notify_channel: bool = False
     regenerate_next_run: bool = False
+    ark_api_key: Optional[str] = None
+    ark_model: Optional[str] = None
+    ark_base_url: Optional[str] = None
 
 
 class MacatLoginTestRequest(BaseModel):
@@ -98,6 +108,9 @@ def _serialize_config(cfg: MacatSyncConfig, channels: Optional[list[dict]] = Non
         "schedule_end_hour": int(cfg.schedule_end_hour),
         "notify_channel_id": cfg.notify_channel_id,
         "available_channels": channels if channels is not None else [],
+        "has_ark_api_key": bool(cfg.ark_api_key),
+        "ark_model": cfg.ark_model or DEFAULT_ARK_MODEL,
+        "ark_base_url": cfg.ark_base_url or DEFAULT_ARK_BASE_URL,
         "next_run_at": _fmt_dt(cfg.next_run_at),
         "last_run_at": _fmt_dt(cfg.last_run_at),
         "last_run_status": cfg.last_run_status or "idle",
@@ -160,6 +173,12 @@ async def update_macat_sync_config(
         cfg.notify_channel_id = payload.notify_channel_id if payload.notify_channel_id > 0 else None
     if payload.enabled is not None:
         cfg.enabled = payload.enabled
+    if payload.ark_api_key is not None and payload.ark_api_key != "":
+        cfg.ark_api_key = payload.ark_api_key.strip()
+    if payload.ark_model is not None and payload.ark_model.strip():
+        cfg.ark_model = payload.ark_model.strip()
+    if payload.ark_base_url is not None and payload.ark_base_url.strip():
+        cfg.ark_base_url = payload.ark_base_url.strip().rstrip("/")
 
     if cfg.enabled and (cfg.next_run_at is None or window_changed or payload.regenerate_next_run):
         cfg.next_run_at = compute_next_random_run_at(
@@ -405,3 +424,80 @@ async def get_macat_sync_logs(
         for log in logs
     ]
     return ApiResponse(success=True, data=data)
+
+
+class MacatListingGenerateRequest(BaseModel):
+    keyword: str = ""
+    post_url: str = ""
+    render_images: bool = True
+    image_engine: Literal["local", "doubao"] = "local"
+
+
+class MacatListingRerenderRequest(BaseModel):
+    title: str = ""
+    full_name: str = ""
+    version: str = ""
+    tagline: str = ""
+    chip_text: str = "Intel/M芯片"
+    min_macos: str = "12"
+    max_macos: str = "27"
+    size: str = ""
+    language: str = "中文 / 英文"
+    summary: str = ""
+    features: list[dict[str, str]] = Field(default_factory=list)
+    cover_image: str = ""
+    screenshots: list[str] = Field(default_factory=list)
+    image_engine: Literal["local", "doubao"] = "local"
+
+
+@router.get("/listing/search", response_model=ApiResponse)
+async def search_macat_listing_candidates(
+    keyword: str = Query(..., min_length=1),
+    current_user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+) -> ApiResponse:
+    items = await search_macat_candidates(session, current_user.id, keyword)
+    return ApiResponse(success=True, data=items)
+
+
+@router.post("/listing/generate", response_model=ApiResponse)
+async def generate_macat_listing(
+    payload: MacatListingGenerateRequest,
+    current_user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+) -> ApiResponse:
+    if not payload.keyword.strip() and not payload.post_url.strip():
+        raise HTTPException(status_code=400, detail="请输入软件名称或文章链接")
+    res = await generate_listing_kit(
+        session,
+        current_user.id,
+        keyword=payload.keyword.strip(),
+        post_url=payload.post_url.strip(),
+        render_images=payload.render_images,
+        image_engine=payload.image_engine,
+    )
+    return ApiResponse(
+        success=bool(res.get("success")),
+        message=res.get("message", ""),
+        data=res.get("data"),
+    )
+
+
+@router.post("/listing/rerender", response_model=ApiResponse)
+async def rerender_macat_listing_posters(
+    payload: MacatListingRerenderRequest,
+    current_user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+) -> ApiResponse:
+    cfg = await get_or_create_config(session, current_user.id)
+    try:
+        posters = await render_listing_posters(
+            payload.model_dump(),
+            engine=payload.image_engine,
+            ark_api_key=cfg.ark_api_key or "",
+            ark_model=cfg.ark_model or DEFAULT_ARK_MODEL,
+            ark_base_url=cfg.ark_base_url or DEFAULT_ARK_BASE_URL,
+        )
+        return ApiResponse(success=True, message="已重新生成 2 张 16:9 横版商品图", data={"posters": posters})
+    except Exception as exc:
+        return ApiResponse(success=False, message=str(exc), data={"posters": []})

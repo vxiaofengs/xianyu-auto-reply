@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.db.macat_sync_schema import ensure_macat_sync_tables
 from common.models.card import Card
 from common.models.card_item_relation import CardItemRelation
+from common.models.default_reply import DefaultReply
 from common.models.macat_sync import MacatItemMapping, MacatSyncConfig, MacatSyncLog
 from common.models.notification_channel import NotificationChannel
+from common.models.xy_account import XYAccount
 from common.models.xy_catalog_item import XYCatalogItem
 from common.services.macat_client import (
     PAN_URL_REGEX,
@@ -63,17 +65,15 @@ PAN_LABELS: dict[str, str] = {
 }
 
 
-async def send_macat_update_notification(
+async def _dispatch_to_user_channels(
     session: AsyncSession,
     owner_id: int,
-    updates: list[dict[str, Any]],
+    message: str,
     *,
     channel_id: Optional[int] = None,
+    success_label: str = "发送提醒",
 ) -> tuple[bool, str]:
-    """通过用户已配置的消息通知渠道发送软件版本更新汇总提醒。"""
-    if not updates:
-        return False, "无更新项"
-
+    """查询用户已启用的通知渠道并分发消息。"""
     stmt = select(NotificationChannel).where(
         NotificationChannel.owner_id == owner_id,
         NotificationChannel.enabled == True,  # noqa: E712
@@ -84,6 +84,26 @@ async def send_macat_update_notification(
     channels = list((await session.execute(stmt.order_by(NotificationChannel.id.asc()))).scalars().all())
     if not channels:
         return False, "未找到已启用的消息通知渠道（请先在通知管理中配置）"
+
+    sent_names: list[str] = []
+    for ch in channels:
+        if await send_channel_message(ch, message, owner_id=owner_id):
+            sent_names.append(ch.name)
+    if sent_names:
+        return True, f"已通过 {', '.join(sent_names)} {success_label}"
+    return False, f"{success_label}失败，请检查通知配置"
+
+
+async def send_macat_update_notification(
+    session: AsyncSession,
+    owner_id: int,
+    updates: list[dict[str, Any]],
+    *,
+    channel_id: Optional[int] = None,
+) -> tuple[bool, str]:
+    """通过用户已配置的消息通知渠道发送软件版本更新汇总提醒。"""
+    if not updates:
+        return False, "无更新项"
 
     lines = [
         "【Mac软件版本更新提醒】",
@@ -99,17 +119,35 @@ async def send_macat_update_notification(
         lines.append(f"   卡券：{card_state}")
     lines.append("")
     lines.append(f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    message = "\n".join(lines)
+    return await _dispatch_to_user_channels(
+        session, owner_id, "\n".join(lines), channel_id=channel_id, success_label="发送提醒"
+    )
 
-    sent_names: list[str] = []
-    for ch in channels:
-        ok = await send_channel_message(ch, message, owner_id=owner_id)
-        if ok:
-            sent_names.append(ch.name)
 
-    if sent_names:
-        return True, f"已通过 {', '.join(sent_names)} 发送提醒"
-    return False, "通知渠道发送失败，请检查通知配置"
+async def send_macat_run_receipt_notification(
+    session: AsyncSession,
+    owner_id: int,
+    *,
+    total: int,
+    updated: int,
+    up_to_date: int,
+    skipped: int,
+    failed: int,
+    next_run_at: Optional[datetime] = None,
+    channel_id: Optional[int] = None,
+) -> tuple[bool, str]:
+    """定时自动同步无新版本时，发送一条简洁的执行回执通知。"""
+    lines = [
+        "【Mac软件版本同步完成】",
+        "本次每日自动同步已执行完毕，暂未发现新版本更新。",
+        f"检测概况：共检测 {total} 个商品（已最新 {up_to_date} · 更新/建卡 {updated} · 跳过 {skipped} · 失败 {failed}）",
+    ]
+    if next_run_at:
+        lines.append(f"下次随机执行：{next_run_at.strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(f"完成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    return await _dispatch_to_user_channels(
+        session, owner_id, "\n".join(lines), channel_id=channel_id, success_label="发送执行回执"
+    )
 
 
 def compute_next_random_run_at(
@@ -213,6 +251,18 @@ def format_download_link(dl: DownloadLink) -> str:
     return f"{url}  密码：{pwd}"
 
 
+def build_default_card_text(dl: DownloadLink) -> str:
+    """按现有卡券统一格式生成新卡券的自动发货文本内容。"""
+    return (
+        "🔥 自动发货｜下单后及时处理\n"
+        "📌 拍前请查看商品详情，按照说明操作使用；一个订单对应一次服务。\n"
+        "⏰ 客服在线：09:00-24:00，夜间可留言，看到后及时回复。\n\n"
+        f"下载地址：{format_download_link(dl)}\n\n\n"
+        "💡💡如遇弹窗提示软件已损坏或者无法安装，是三方软件安装包的正常提示，需要开启相关安全权限，"
+        "具体可参考 https://www.macat.vip/496.html 中详细指引哈"
+    )
+
+
 def update_card_download_text(text_content: str, new_dl: DownloadLink) -> tuple[str, bool]:
     """仅更新卡券内容中的网盘下载地址与紧邻提取码/密码，保留其余全部文案与指引链接。"""
     if not text_content or not new_dl.url:
@@ -275,6 +325,66 @@ async def get_or_create_config(session: AsyncSession, owner_id: int) -> MacatSyn
         await session.commit()
         await session.refresh(cfg)
     return cfg
+
+
+DEFAULT_REPLY_FALLBACK_CONTENT = (
+    "自动发货，安装包非激活码，永久可用，可直接下单，相关软件系统兼容信息可查阅官网介绍~"
+)
+
+
+async def _ensure_item_default_reply(
+    session: AsyncSession, item: XYCatalogItem
+) -> bool:
+    """若商品未配置默认回复，自动复用同账号已有商品的默认回复模板创建一条。"""
+    acc = (
+        await session.execute(select(XYAccount).where(XYAccount.id == item.account_pk))
+    ).scalar_one_or_none()
+    if acc is None or not acc.account_id:
+        return False
+
+    exists = (
+        await session.execute(
+            select(DefaultReply.id).where(
+                DefaultReply.account_id == acc.account_id,
+                DefaultReply.item_id == item.item_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if exists is not None:
+        return False
+
+    # 优先复用同账号下已有启用中的商品级默认回复，保证风格与参数完全一致
+    tmpl = (
+        await session.execute(
+            select(DefaultReply)
+            .where(
+                DefaultReply.account_id == acc.account_id,
+                DefaultReply.item_id.is_not(None),
+                DefaultReply.enabled == True,  # noqa: E712
+            )
+            .order_by(DefaultReply.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    new_reply = DefaultReply(
+        account_id=acc.account_id,
+        item_id=item.item_id,
+        enabled=True,
+        reply_type=tmpl.reply_type if tmpl else "text",
+        reply_content=tmpl.reply_content if (tmpl and tmpl.reply_content) else DEFAULT_REPLY_FALLBACK_CONTENT,
+        reply_image=tmpl.reply_image if tmpl else "",
+        api_url=tmpl.api_url if tmpl else "",
+        api_timeout=tmpl.api_timeout if tmpl else 80,
+        location_name=tmpl.location_name if tmpl else "",
+        location_longitude=tmpl.location_longitude if tmpl else "",
+        location_latitude=tmpl.location_latitude if tmpl else "",
+        location_title=tmpl.location_title if tmpl else "",
+        location_subtitle=tmpl.location_subtitle if tmpl else "",
+        reply_once=tmpl.reply_once if tmpl else True,
+    )
+    session.add(new_reply)
+    return True
 
 
 async def _find_item_cards(session: AsyncSession, owner_id: int, item_id: str) -> list[Card]:
@@ -420,12 +530,25 @@ async def sync_single_item(
 
         _, post_url, hit_title = hit
         hit_version = normalize_target_version(hit_title, extract_version(hit_title), current_version)
-        # 快速路径：搜索结果标题已表明无新版本时，无需请求详情页和追踪 302 网盘跳转
-        if hit_version and not is_newer_version(hit_version, current_version) and not force_update:
+        existing_cards = await _find_item_cards(session, owner_id, item_id)
+        needs_create_card = len(existing_cards) == 0
+
+        # 快速路径：已有关联卡券且搜索结果标题表明无新版本时，顺手补齐默认回复后直接跳过详情页
+        if (
+            not needs_create_card
+            and hit_version
+            and not is_newer_version(hit_version, current_version)
+            and not force_update
+        ):
+            reply_created = False
+            if not dry_run:
+                reply_created = await _ensure_item_default_reply(session, item)
             mapping.macat_post_url = post_url
             mapping.macat_post_title = hit_title[:500]
             mapping.last_detected_version = hit_version
             msg = f"已是最新版本（当前 {current_version or '未知'}，macat 最新 {hit_version}）"
+            if reply_created:
+                msg += "，已自动补齐默认回复"
             mapping.last_status = "up_to_date"
             mapping.last_message = msg
             log_entry.new_version = hit_version
@@ -443,7 +566,6 @@ async def sync_single_item(
                 "post_title": hit_title,
             }
 
-        # 仅在需要抓取下载链接或干跑核验时确保登录
         if cfg.macat_username and cfg.macat_password:
             await client.ensure_logged_in()
 
@@ -458,9 +580,8 @@ async def sync_single_item(
         mapping.last_detected_version = latest_version
         log_entry.new_version = latest_version
 
-        cards = await _find_item_cards(session, owner_id, item_id)
-        text_cards = [c for c in cards if (c.type or "").lower() == "text" and c.text_content]
-        preferred_pan = detect_card_pan_type(text_cards[0].text_content) if text_cards else ""
+        text_cards = [c for c in existing_cards if (c.type or "").lower() == "text" and c.text_content]
+        preferred_pan = detect_card_pan_type(text_cards[0].text_content) if text_cards else "lanzou"
         chosen_dl = select_download_link(release.downloads, preferred_pan)
 
         if chosen_dl:
@@ -481,7 +602,7 @@ async def sync_single_item(
             return {"success": False, "status": "failed", "message": msg}
 
         has_new_version = is_newer_version(latest_version, current_version)
-        if not has_new_version and not force_update:
+        if not has_new_version and not needs_create_card and not force_update:
             msg = f"已是最新版本（当前 {current_version or '未知'}，macat 最新 {latest_version}）"
             mapping.last_status = "up_to_date"
             mapping.last_message = msg
@@ -503,7 +624,10 @@ async def sync_single_item(
 
         if dry_run:
             dl_info = format_download_link(chosen_dl) if chosen_dl else ("需登录 macat.vip 获取" if release.needs_login else "未解析到网盘链接")
-            msg = f"[试检] 发现新版本 {current_version or '无'} -> {latest_version}；下载地址：{dl_info}"
+            if needs_create_card:
+                msg = f"[试检] 未关联卡券，将自动创建并关联（版本 {latest_version}）；下载地址：{dl_info}"
+            else:
+                msg = f"[试检] 发现新版本 {current_version or '无'} -> {latest_version}；下载地址：{dl_info}"
             mapping.last_status = "pending"
             mapping.last_message = msg
             await session.commit()
@@ -520,10 +644,11 @@ async def sync_single_item(
                 "needs_login": release.needs_login,
             }
 
-        # 正式更新：若有关联卡券但未拿到下载地址，中止更新避免标题与卡券版本不一致
-        if text_cards and not chosen_dl:
+        # 正式更新/建卡：若未拿到下载地址，中止操作避免数据不完整
+        if (text_cards or needs_create_card) and not chosen_dl:
             reason = "macat.vip 未登录或账号无下载权限，无法获取网盘地址" if release.needs_login else "未能从文章中解析到网盘下载地址"
-            msg = f"发现新版本 {latest_version}，但{reason}，已跳过更新"
+            action_label = "需要自动创建卡券" if needs_create_card else f"发现新版本 {latest_version}"
+            msg = f"{action_label}，但{reason}，已跳过"
             mapping.last_status = "failed"
             mapping.last_message = msg
             log_entry.status = "failed"
@@ -532,9 +657,38 @@ async def sync_single_item(
             await session.commit()
             return {"success": False, "status": "failed", "message": msg}
 
-        # 2. 更新关联卡券下载地址，并统一将卡券名称更新为「软件名 版本号」
+        # 2. 无卡券则自动创建并关联（随机 1~8 秒延时）；有卡券且有版本更新则更新已有卡券；同步补齐默认回复
         card_updated = False
-        if chosen_dl and text_cards:
+        card_created_name = ""
+        card_delay = 0
+        if needs_create_card and chosen_dl:
+            new_card_name = format_card_name("", item_title, latest_version)
+            card_delay = random.randint(1, 8)
+            new_card = Card(
+                user_id=owner_id,
+                item_id=item_id,
+                name=new_card_name,
+                type="text",
+                enabled=True,
+                is_deleted=False,
+                delay_seconds=card_delay,
+                text_content=build_default_card_text(chosen_dl),
+            )
+            session.add(new_card)
+            await session.flush()
+            session.add(
+                CardItemRelation(
+                    user_id=owner_id,
+                    card_id=new_card.id,
+                    item_id=item_id,
+                    source="own",
+                    dock_record_id=0,
+                    is_deleted=False,
+                )
+            )
+            card_updated = True
+            card_created_name = new_card_name
+        elif chosen_dl and text_cards and (has_new_version or force_update):
             for card in text_cards:
                 new_text, changed = update_card_download_text(card.text_content or "", chosen_dl)
                 if changed:
@@ -545,11 +699,13 @@ async def sync_single_item(
                     card.name = new_card_name
                     card_updated = True
 
-        # 计算建议修改的新标题（不调用闲鱼网页编辑，改为通过消息渠道通知用户）
+        reply_created = await _ensure_item_default_reply(session, item)
+
+        # 计算建议修改的新标题（仅当有版本更新时需要通知去改闲鱼商品标题）
         new_title = (
             replace_version_in_text(item_title, current_version, latest_version)
-            if current_version
-            else f"{item_title} {latest_version}".strip()
+            if (current_version and has_new_version)
+            else (item_title if not has_new_version else f"{item_title} {latest_version}".strip())
         )
         if len(new_title) > XIANYU_TITLE_MAX_LEN:
             new_title = new_title[:XIANYU_TITLE_MAX_LEN]
@@ -585,7 +741,8 @@ async def sync_single_item(
 
         notified = False
         notify_msg = ""
-        if send_notify:
+        # 仅在有新版本升级时发改标题提醒（若只是新上架且已是最新版的商品补建卡券，不打扰）
+        if send_notify and has_new_version:
             notified, notify_msg = await send_macat_update_notification(
                 session,
                 owner_id,
@@ -604,9 +761,19 @@ async def sync_single_item(
             )
 
         log_entry.xianyu_synced = notified
-        card_desc = "卡券已更新" if card_updated else ("卡券已是最新链接" if text_cards else "未关联卡券")
-        notify_desc = f"，{notify_msg}" if notify_msg else ""
-        msg = f"已更新 {current_version or '无'} -> {latest_version}（{card_desc}{notify_desc}）"
+        pan_label = PAN_LABELS.get(chosen_dl.pan_type if chosen_dl else "", "网盘")
+        reply_note = "，已自动配置默认回复" if reply_created else ""
+        if card_created_name and not has_new_version:
+            msg = f"已自动创建并关联卡券「{card_created_name}」（{pan_label}，延时 {card_delay} 秒）{reply_note}"
+        else:
+            card_desc = (
+                f"已自动创建并关联卡券「{card_created_name}」（延时 {card_delay} 秒）"
+                if card_created_name
+                else ("卡券已更新" if card_updated else ("卡券已是最新链接" if text_cards else "未关联卡券"))
+            )
+            notify_desc = f"，{notify_msg}" if notify_msg else ""
+            msg = f"已更新 {current_version or '无'} -> {latest_version}（{card_desc}{reply_note}{notify_desc}）"
+
         mapping.last_status = "updated"
         mapping.last_synced_at = datetime.now()
         mapping.last_message = msg
@@ -624,6 +791,8 @@ async def sync_single_item(
             "new_title": new_title,
             "pan_type": chosen_dl.pan_type if chosen_dl else "",
             "card_updated": card_updated,
+            "card_created": bool(card_created_name),
+            "has_new_version": has_new_version,
             "notified": notified,
             "log_id": log_entry.id,
         }
@@ -739,9 +908,10 @@ async def run_sync_for_owner(
             st = res.get("status")
             if st == "updated":
                 updated_cnt += 1
-                updated_items_for_notify.append({"item_id": item.item_id, **res})
-                if res.get("log_id"):
-                    updated_log_ids.append(int(res["log_id"]))
+                if res.get("has_new_version"):
+                    updated_items_for_notify.append({"item_id": item.item_id, **res})
+                    if res.get("log_id"):
+                        updated_log_ids.append(int(res["log_id"]))
             elif st in ("up_to_date", "dry_run"):
                 up_to_date_cnt += 1
             elif st == "skipped":
@@ -777,6 +947,19 @@ async def run_sync_for_owner(
             for lg in logs_to_mark:
                 lg.xianyu_synced = True
             await session.commit()
+    elif not dry_run and trigger_type == "scheduled":
+        _, notify_msg = await send_macat_run_receipt_notification(
+            session,
+            owner_id,
+            total=len(details),
+            updated=updated_cnt,
+            up_to_date=up_to_date_cnt,
+            skipped=skipped_cnt,
+            failed=failed_cnt,
+            next_run_at=cfg.next_run_at,
+            channel_id=cfg.notify_channel_id,
+        )
+        notify_note = f"；{notify_msg}"
 
     summary = (
         f"共检测 {len(details)} 个商品：更新 {updated_cnt} 个，"

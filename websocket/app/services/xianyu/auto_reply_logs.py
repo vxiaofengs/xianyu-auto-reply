@@ -306,11 +306,27 @@ class AutoReplyLogsMixin:
             except Exception as e:
                 logger.warning(f"获取账号详情失败: {e}")
 
+            # 若发送者名称为空或为闲鱼订单状态文案，尝试按 buyer_id / chat_id 从历史订单补全真实昵称
+            from app.services.xianyu.message_handler import is_system_status_title
+
+            display_sender = (send_user_name or "").strip()
+            if not display_sender or display_sender == "闲鱼买家" or is_system_status_title(display_sender):
+                try:
+                    hist_nick = db_manager.get_buyer_nick_by_user_id(
+                        self.cookie_id, buyer_id=send_user_id, chat_id=chat_id
+                    )
+                    if hist_nick and not is_system_status_title(hist_nick):
+                        display_sender = hist_nick
+                except Exception:
+                    pass
+            if not display_sender or is_system_status_title(display_sender):
+                display_sender = f"闲鱼买家({send_user_id})" if (send_user_id and send_user_id != "unknown") else "闲鱼买家"
+
             # 构建通知内容
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id
             notification_content = "【闲鱼消息】\n"
             notification_content += f"闲鱼账号: {account_desc}\n"
-            notification_content += f"发送者: {send_user_name}\n"
+            notification_content += f"发送者: {display_sender}\n"
             notification_content += f"消息: {send_message}\n"
             if item_id:
                 notification_content += f"商品ID: {item_id}\n"
@@ -319,7 +335,7 @@ class AutoReplyLogsMixin:
                 "account": account_desc,
                 "account_id": self.cookie_id,
                 "account_remark": remark or "未知",
-                "buyer_nick": send_user_name or "未知",
+                "buyer_nick": display_sender,
                 "buyer_id": send_user_id or "未知",
                 "message": send_message or "",
                 "item_id": item_id or "未知",

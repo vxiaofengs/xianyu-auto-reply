@@ -32,6 +32,7 @@ const routeTitles: Record<string, string> = {
   '/accounts': '账号管理',
   '/items': '商品管理',
   '/macat-sync': '软件版本同步',
+  '/macat-listing': '上架素材生成',
   '/keywords': '自动回复',
   '/orders': '订单管理',
   '/message-logs': '消息日志',
