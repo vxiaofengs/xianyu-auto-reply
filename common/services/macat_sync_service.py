@@ -30,6 +30,7 @@ from common.services.macat_client import (
     MacatClient,
     MacatRelease,
     detect_pan_type,
+    enrich_download_links_with_real_versions,
     extract_search_keywords,
     extract_version,
     is_newer_version,
@@ -283,17 +284,18 @@ def select_download_link(
 
 
 def format_download_link(dl: DownloadLink) -> str:
-    """格式化单个网盘地址与提取码（百度网盘内联 ?pwd=，其他网盘附带 密码：xxx）。"""
+    """格式化单个网盘地址、提取码及探测到的真实版本号（百度内联 ?pwd=，其他附带 密码：xxx）。"""
     url = dl.url.strip()
     pwd = (dl.pwd or "").strip()
+    ver_suffix = f"（v{dl.real_version}）" if (dl.real_version or "").strip() else ""
     if not pwd:
-        return url
+        return f"{url}{ver_suffix}"
     if dl.pan_type == "baidu":
         if re.search(r"[?&]pwd=", url, re.I):
-            return url
+            return f"{url}{ver_suffix}"
         sep = "&" if "?" in url else "?"
-        return f"{url}{sep}pwd={pwd}"
-    return f"{url}  密码：{pwd}"
+        return f"{url}{sep}pwd={pwd}{ver_suffix}"
+    return f"{url}  密码：{pwd}{ver_suffix}"
 
 
 def format_download_block(downloads: list[DownloadLink], *, include_prefix: bool = True) -> str:
@@ -667,6 +669,8 @@ async def sync_single_item(
         log_entry.new_version = latest_version
 
         chosen_dls = select_download_links(release.downloads, max_count=MAX_CARD_PAN_LINKS)
+        if chosen_dls:
+            await enrich_download_links_with_real_versions(chosen_dls)
         primary_dl = chosen_dls[0] if chosen_dls else None
         pan_type_code = "+".join(dl.pan_type for dl in chosen_dls)[:32]
 

@@ -15,7 +15,11 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.core.config import get_settings
-from common.services.macat_client import MacatClient, MacatSoftwareDetail
+from common.services.macat_client import (
+    MacatClient,
+    MacatSoftwareDetail,
+    enrich_download_links_with_real_versions,
+)
 from common.services.macat_sync_service import (
     build_default_card_text,
     get_or_create_config,
@@ -590,6 +594,8 @@ async def generate_listing_kit(
             await client.ensure_logged_in()
 
         detail = await client.fetch_software_detail(target_url, auto_relogin=True)
+        if detail.downloads:
+            await enrich_download_links_with_real_versions(select_download_links(detail.downloads))
         if client.cookie_refreshed:
             cfg.macat_cookie = client.cookie_string
             cfg.cookie_updated_at = datetime.now()

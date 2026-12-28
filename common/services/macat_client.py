@@ -61,6 +61,8 @@ class DownloadLink:
     pwd: str = ""
     pan_type: str = "other"
     label: str = ""
+    real_filename: str = ""
+    real_version: str = ""
 
 
 @dataclass
@@ -268,6 +270,139 @@ def _extract_pwd_from_context(context: str, url: str) -> str:
         if m:
             return m.group(1)
     return ""
+
+
+async def _probe_single_pan_filename(dl: DownloadLink, *, timeout: float = 8.0) -> str:
+    """尝试从网盘公开分享页读取真实文件名（尽力而为，失败返回空字符串）。"""
+    if not dl or not dl.url:
+        return ""
+    headers = {
+        "User-Agent": DEFAULT_UA,
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": dl.url,
+    }
+    try:
+        if dl.pan_type == "quark":
+            m = re.search(r"pan\.quark\.cn/s/([A-Za-z0-9]+)", dl.url)
+            if not m:
+                return ""
+            pwd_id = m.group(1)
+            async with httpx.AsyncClient(timeout=timeout, headers=headers) as c:
+                r1 = await c.post(
+                    "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/token?pr=ucpro&fr=pc",
+                    json={"pwd_id": pwd_id, "passcode": (dl.pwd or "").strip()},
+                )
+                if r1.status_code == 200:
+                    data = r1.json().get("data") or {}
+                    title = str(data.get("title") or "").strip()
+                    if title:
+                        return title
+                    stoken = str(data.get("stoken") or "").strip()
+                    if stoken:
+                        r2 = await c.get(
+                            "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/detail",
+                            params={
+                                "pr": "ucpro",
+                                "fr": "pc",
+                                "pwd_id": pwd_id,
+                                "stoken": stoken,
+                                "pdir_fid": "0",
+                                "_page": "1",
+                                "_size": "5",
+                            },
+                        )
+                        if r2.status_code == 200:
+                            items = (r2.json().get("data") or {}).get("list") or []
+                            if items and items[0].get("file_name"):
+                                return str(items[0]["file_name"]).strip()
+            return ""
+
+        if dl.pan_type == "baidu":
+            m = re.search(r"pan\.baidu\.com/s/1?([A-Za-z0-9_-]+)", dl.url)
+            if not m:
+                return ""
+            surl = m.group(1)
+            pwd = (dl.pwd or "").strip()
+            if not pwd:
+                m_pwd = re.search(r"[?&]pwd=([A-Za-z0-9]{3,12})", dl.url, re.I)
+                if m_pwd:
+                    pwd = m_pwd.group(1)
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as c:
+                r_init = await c.get(dl.url)
+                if pwd:
+                    await c.post(
+                        f"https://pan.baidu.com/share/verify?surl={surl}",
+                        data={"pwd": pwd, "vcode": "", "vcode_str": ""},
+                        headers={**headers, "X-Requested-With": "XMLHttpRequest"},
+                    )
+                    r_page = await c.get(dl.url)
+                else:
+                    r_page = r_init
+                files = re.findall(r'"server_filename"\s*:\s*"([^"]+)"', r_page.text)
+                if files:
+                    return html_lib.unescape(files[0]).strip()
+                t_m = re.search(r"<title[^>]*>(.*?)</title>", r_page.text, re.S | re.I)
+                if t_m:
+                    title = html_lib.unescape(t_m.group(1)).strip()
+                    if "请输入提取码" not in title and "百度网盘" in title:
+                        return re.sub(r"[_\-\s]*免费高速下载.*$", "", title).strip()
+            return ""
+
+        if dl.pan_type == "123pan":
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as c:
+                r = await c.get(dl.url)
+                t_m = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S | re.I)
+                if t_m:
+                    title = html_lib.unescape(t_m.group(1)).strip()
+                    title = re.sub(r"\s*-\s*123云盘.*$", "", title).strip()
+                    if title and "123云盘" not in title:
+                        return title
+            return ""
+
+        if dl.pan_type == "lanzou":
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as c:
+                r = await c.get(dl.url)
+                if r.status_code == 200 and r.text:
+                    for pat in (
+                        r'class="(?:b|md|n_box_3fn)"[^>]*>([^<]{3,160})<',
+                        r"<title[^>]*>([^<]{3,160})</title>",
+                    ):
+                        m = re.search(pat, r.text, re.I)
+                        if m:
+                            cand = html_lib.unescape(m.group(1)).strip()
+                            cand = re.sub(r"\s*[-_]\s*蓝奏云.*$", "", cand).strip()
+                            if cand and "蓝奏" not in cand:
+                                return cand
+                    m_file = re.search(r'[^<>"\'/\\]{2,120}\.(?:dmg|zip|pkg|rar|7z)', r.text, re.I)
+                    if m_file:
+                        return html_lib.unescape(m_file.group(0)).strip()
+            return ""
+    except Exception as exc:
+        logger.debug(f"[macat] 探测网盘真实文件名失败 ({dl.pan_type} {dl.url}): {exc}")
+    return ""
+
+
+async def enrich_download_links_with_real_versions(downloads: list[DownloadLink]) -> list[DownloadLink]:
+    """并发探测网盘链接内的真实文件名与版本号，原地回填 real_filename / real_version。"""
+    import asyncio
+
+    targets = [dl for dl in downloads if dl and dl.url and not dl.real_version]
+    if not targets:
+        return downloads
+
+    filenames = await asyncio.gather(
+        *(_probe_single_pan_filename(dl) for dl in targets),
+        return_exceptions=True,
+    )
+    for dl, fname in zip(targets, filenames):
+        if isinstance(fname, str) and fname:
+            # 去掉文件名中可能夹带的站点标识（如 [www.macat.vip]）
+            cleaned = re.sub(r"[\[\(（【][^\]\)）】]*(?:macat|vip|www\.)[^\]\)）】]*[\]\)）】]", "", fname, flags=re.I)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+            dl.real_filename = cleaned
+            stem = re.sub(r"\.(?:dmg|zip|pkg|rar|7z|tar\.gz|app)$", "", cleaned, flags=re.I).strip()
+            dl.real_version = extract_version(stem)
+    return downloads
 
 
 class MacatClient:
