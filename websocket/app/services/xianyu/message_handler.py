@@ -50,6 +50,66 @@ def is_system_status_title(text: str) -> bool:
     return any(kw in s for kw in _SYSTEM_STATUS_KEYWORDS)
 
 
+_TRADE_STATUS_BRACKET_KEYWORDS = (
+    "我已拍下",
+    "买家已拍下",
+    "待付款",
+    "等待买家付款",
+    "我已付款",
+    "买家已付款",
+    "已付款",
+    "等待你发货",
+    "等待卖家发货",
+    "等待发货",
+    "卖家已发货",
+    "我已发货",
+    "你已发货",
+    "确认收货",
+    "交易成功",
+    "交易关闭",
+    "订单已关闭",
+    "订单已取消",
+    "已评价",
+    "写个评价",
+    "给我评价",
+    "快去评价",
+)
+
+_TRADE_STATUS_EXACT_MESSAGES = {
+    "我已拍下，待付款",
+    "我已拍下,待付款",
+    "买家已拍下，待付款",
+    "买家已拍下,待付款",
+    "我已付款，等待你发货",
+    "我已付款,等待你发货",
+    "已付款，等待发货",
+    "已付款,等待发货",
+    "等待你发货",
+    "买家已付款",
+    "卖家已发货",
+    "我已确认收货",
+    "买家已确认收货",
+    "交易成功",
+    "交易关闭",
+    "订单已关闭",
+    "订单已取消",
+}
+
+
+def is_trade_status_message(text: str) -> bool:
+    """判断消息内容是否为闲鱼自动生成的交易状态卡片（如 [我已拍下，待付款]、[我已付款，等待你发货]），不误伤买家主动发言。"""
+    s = (text or "").strip()
+    if not s:
+        return False
+    if s in _TRADE_STATUS_EXACT_MESSAGES:
+        return True
+    if (s.startswith("[") and s.endswith("]")) or (s.startswith("【") and s.endswith("】")):
+        inner = s[1:-1].strip()
+        if inner and any(kw in inner for kw in _TRADE_STATUS_BRACKET_KEYWORDS):
+            return True
+    return False
+
+
 class MessageHandler:
     """消息处理器
     

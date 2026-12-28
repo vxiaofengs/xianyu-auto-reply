@@ -289,7 +289,13 @@ class AutoReplyLogsMixin:
             msg_time: 消息时间
         """
         try:
-            
+            # 过滤闲鱼自动生成的交易状态卡片（如 [我已拍下，待付款]、[我已付款，等待你发货]），仅推送用户主动发言
+            from app.services.xianyu.message_handler import is_system_status_title, is_trade_status_message
+
+            if is_trade_status_message(send_message):
+                logger.info(f"【{self.cookie_id}】跳过交易状态消息通知: {send_message}")
+                return
+
             # 获取账号的通知配置(使用get_account_notifications方法)
             # 这里只发聊天消息，必须带上类型，否则只订阅「账号状态」的渠道也会被聊天刷屏
             notifications = db_manager.get_account_notifications(self.cookie_id, notify_type='chat')
@@ -307,8 +313,6 @@ class AutoReplyLogsMixin:
                 logger.warning(f"获取账号详情失败: {e}")
 
             # 若发送者名称为空或为闲鱼订单状态文案，尝试按 buyer_id / chat_id 从历史订单补全真实昵称
-            from app.services.xianyu.message_handler import is_system_status_title
-
             display_sender = (send_user_name or "").strip()
             if not display_sender or display_sender == "闲鱼买家" or is_system_status_title(display_sender):
                 try:

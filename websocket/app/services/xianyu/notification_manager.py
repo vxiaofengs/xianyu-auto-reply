@@ -67,6 +67,12 @@ class NotificationManager:
             except Exception as e:
                 logger.warning(f"📱 检查消息过滤规则失败: {self._safe_str(e)}")
 
+            from app.services.xianyu.message_handler import is_trade_status_message
+
+            if is_trade_status_message(send_message):
+                logger.info(f"📱 跳过交易状态消息通知: {send_message}")
+                return
+
             # 生成通知唯一标识
             notification_key = f"{chat_id or 'unknown'}_{send_user_id}_{send_message}"
             notification_hash = "chat:" + hashlib.md5(notification_key.encode('utf-8')).hexdigest()
