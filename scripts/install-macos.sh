@@ -7,9 +7,10 @@
 #
 #   2. 在新电脑一键安装并导入迁移包（全自动完成环境安装 + 数据恢复 + 启动菜单栏 App）：
 #      ./scripts/install-macos.sh --import ~/Desktop/xianyu-migration.tar.gz
+#      （加 --remote 可同时开启局域网 / Tailscale 远程访问管理后台，监听 0.0.0.0:9000）
 #
 #   3. 在新电脑仅一键安装（不导入迁移包，自动加载仓库内的脱敏默认配置）：
-#      ./scripts/install-macos.sh
+#      ./scripts/install-macos.sh [--remote]
 
 set -euo pipefail
 
@@ -21,6 +22,7 @@ DATA_SH="$REPO_DIR/mac-keeper/Resources/data.sh"
 
 MODE="install"
 ARCHIVE=""
+ENABLE_REMOTE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -34,8 +36,12 @@ while [ $# -gt 0 ]; do
       ARCHIVE="${2:?请指定迁移包路径，例如 --import ~/Desktop/xianyu-migration.tar.gz}"
       shift 2
       ;;
+    --remote)
+      ENABLE_REMOTE=1
+      shift
+      ;;
     -h|--help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -67,6 +73,14 @@ if [ -f "$CONFIG" ]; then
   fi
 else
   printf 'REPO_DIR="%s"\n' "$REPO_DIR" > "$CONFIG"
+fi
+
+if [ "$ENABLE_REMOTE" = 1 ]; then
+  if grep -qE '^FRONTEND_HOST=' "$CONFIG"; then
+    sed -i '' -E 's|^FRONTEND_HOST=.*|FRONTEND_HOST="0.0.0.0"|' "$CONFIG"
+  else
+    printf 'FRONTEND_HOST="0.0.0.0"\n' >> "$CONFIG"
+  fi
 fi
 
 echo "==> 2/4 安装运行环境（MySQL / Redis / Python / Node / Playwright / 前端依赖）"

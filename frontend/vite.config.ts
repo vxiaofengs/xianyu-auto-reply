@@ -18,12 +18,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 9000,
       host: '0.0.0.0', // 允许外部访问
-      allowedHosts: [
-        'localhost',
-        '127.0.0.1',
-        'xy.zhinianboke.com',
-        'xy-back.zhinianboke.com'
-      ],
+      allowedHosts: true,
       proxy: {
         '/api/v1/public/': publicStatusProxy(backendTarget),
         // 所有 API 请求统一代理到后端（含WebSocket升级）
