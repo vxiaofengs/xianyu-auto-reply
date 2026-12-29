@@ -360,20 +360,56 @@ async def _probe_single_pan_filename(dl: DownloadLink, *, timeout: float = 8.0) 
             return ""
 
         if dl.pan_type == "lanzou":
+            candidate_urls = [dl.url]
+            alt_url = re.sub(r"lanzou[a-z0-9]*\.com", "lanzoux.com", dl.url, flags=re.I)
+            if alt_url != dl.url:
+                candidate_urls.append(alt_url)
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as c:
-                r = await c.get(dl.url)
-                if r.status_code == 200 and r.text:
+                for target_url in candidate_urls:
+                    try:
+                        r = await c.get(target_url)
+                    except Exception:
+                        continue
+                    if r.status_code != 200 or not r.text or r.headers.get("x-tengine-error"):
+                        continue
+                    html = r.text
+                    # 带提取码的蓝奏云分享页：提交密码到 ajaxfile.php / ajaxm.php 获取真实文件名 inf
+                    pwd = (dl.pwd or "").strip()
+                    if pwd:
+                        ajax_m = re.search(r"""url\s*:\s*['"]([^'"]*(?:ajaxm|ajaxfile)\.php[^'"]*)['"]""", html)
+                        sign_m = re.search(r"var\s+\w+\s*=\s*'([A-Za-z0-9_+/=-]{20,})'", html)
+                        kd_m = re.search(r"var\s+kdns\s*=\s*(\d+)", html)
+                        if ajax_m and sign_m:
+                            ajax_url = urljoin(target_url, ajax_m.group(1))
+                            try:
+                                r2 = await c.post(
+                                    ajax_url,
+                                    data={
+                                        "action": "downprocess",
+                                        "sign": sign_m.group(1),
+                                        "p": pwd,
+                                        "kd": kd_m.group(1) if kd_m else "1",
+                                    },
+                                    headers={**headers, "Referer": target_url, "X-Requested-With": "XMLHttpRequest"},
+                                )
+                                if r2.status_code == 200:
+                                    j = r2.json()
+                                    if str(j.get("zt")) == "1" and j.get("inf"):
+                                        return str(j["inf"]).strip()
+                            except Exception:
+                                pass
+                    # 无密码分享页：直接从页面元素或标题读取文件名
                     for pat in (
                         r'class="(?:b|md|n_box_3fn)"[^>]*>([^<]{3,160})<',
                         r"<title[^>]*>([^<]{3,160})</title>",
                     ):
-                        m = re.search(pat, r.text, re.I)
+                        m = re.search(pat, html, re.I)
                         if m:
                             cand = html_lib.unescape(m.group(1)).strip()
                             cand = re.sub(r"\s*[-_]\s*蓝奏云.*$", "", cand).strip()
-                            if cand and "蓝奏" not in cand:
+                            if cand and cand != "文件" and "蓝奏" not in cand:
                                 return cand
-                    m_file = re.search(r'[^<>"\'/\\]{2,120}\.(?:dmg|zip|pkg|rar|7z)', r.text, re.I)
+                    m_file = re.search(r'[^<>"\'/\\]{2,120}\.(?:dmg|zip|pkg|iso|rar|7z)', html, re.I)
                     if m_file:
                         return html_lib.unescape(m_file.group(0)).strip()
             return ""
@@ -400,8 +436,13 @@ async def enrich_download_links_with_real_versions(downloads: list[DownloadLink]
             cleaned = re.sub(r"[\[\(（【][^\]\)）】]*(?:macat|vip|www\.)[^\]\)）】]*[\]\)）】]", "", fname, flags=re.I)
             cleaned = re.sub(r"\s+", " ", cleaned).strip()
             dl.real_filename = cleaned
-            stem = re.sub(r"\.(?:dmg|zip|pkg|rar|7z|tar\.gz|app)$", "", cleaned, flags=re.I).strip()
-            dl.real_version = extract_version(stem)
+            stem = re.sub(r"\.(?:dmg|zip|pkg|iso|rar|7z|tar\.gz|app)$", "", cleaned, flags=re.I).strip()
+            ver = extract_version(stem)
+            if not ver:
+                m_under = re.search(r"(?<![0-9_])v?(\d+(?:_\d+){1,3})(?![0-9_])", stem, re.I)
+                if m_under:
+                    ver = m_under.group(1).replace("_", ".")
+            dl.real_version = ver
     return downloads
 
 
