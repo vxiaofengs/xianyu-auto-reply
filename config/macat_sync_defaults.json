@@ -6,7 +6,7 @@
   "notify_channel_id": null,
   "max_card_pan_links": 2,
   "pan_priority": ["lanzou", "baidu", "quark", "123pan", "aliyun", "189", "ctfile", "other"],
-  "default_reply_content": "自动发货，安装包非激活码，当前版本系统兼容下，永久可用，不支持自动更新，请关闭软件的自动更新，可直接下单，相关软件系统兼容信息可查阅官网介绍~",
+  "default_reply_content": "自动发货，安装包，非激活码，默认提供直链（无需网盘）或者网盘下载地址。当前 macOS 版本系统兼容下，永久可用，不支持自动更新，请关闭软件的自动更新。\n可直接下单，相关软件系统兼容信息可查阅官网介绍或者询问 AI~",
   "items": {
     "1071807136181": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/66571.html" },
     "1102766813075": { "enabled": true, "search_keyword": "", "macat_post_url": "https://www.macat.vip/65814.html" },
