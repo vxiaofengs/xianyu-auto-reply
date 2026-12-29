@@ -439,7 +439,7 @@ async def enrich_download_links_with_real_versions(downloads: list[DownloadLink]
             stem = re.sub(r"\.(?:dmg|zip|pkg|iso|rar|7z|tar\.gz|app)$", "", cleaned, flags=re.I).strip()
             ver = extract_version(stem)
             if not ver:
-                m_under = re.search(r"(?<![0-9_])v?(\d+(?:_\d+){1,3})(?![0-9_])", stem, re.I)
+                m_under = re.search(r"(?<![0-9])v?(\d+(?:_\d+){1,3})(?![0-9])", stem, re.I)
                 if m_under:
                     ver = m_under.group(1).replace("_", ".")
             dl.real_version = ver
