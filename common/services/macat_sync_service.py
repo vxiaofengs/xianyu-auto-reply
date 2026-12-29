@@ -284,30 +284,33 @@ def select_download_link(
 
 
 def format_download_link(dl: DownloadLink) -> str:
-    """格式化单个网盘地址、提取码及探测到的真实版本号（百度内联 ?pwd=，其他附带 密码：xxx）。"""
+    """格式化单个网盘地址与提取码（百度内联 ?pwd=，其他附带 密码：xxx，不粘连版本号避免误复制密码）。"""
     url = dl.url.strip()
     pwd = (dl.pwd or "").strip()
-    ver_suffix = f"（v{dl.real_version}）" if (dl.real_version or "").strip() else ""
     if not pwd:
-        return f"{url}{ver_suffix}"
+        return url
     if dl.pan_type == "baidu":
         if re.search(r"[?&]pwd=", url, re.I):
-            return f"{url}{ver_suffix}"
+            return url
         sep = "&" if "?" in url else "?"
-        return f"{url}{sep}pwd={pwd}{ver_suffix}"
-    return f"{url}  密码：{pwd}{ver_suffix}"
+        return f"{url}{sep}pwd={pwd}"
+    return f"{url}  密码：{pwd}"
 
 
 def format_download_block(downloads: list[DownloadLink], *, include_prefix: bool = True) -> str:
-    """格式化 1~2 个网盘下载地址块（多网盘分行标注网盘名称，单网盘单行展示）。"""
+    """格式化 1~2 个网盘下载地址块（版本号前置到网盘名称旁，链接与密码保持纯净便于点击和复制）。"""
     valid = [dl for dl in downloads if dl and dl.url]
     if not valid:
         return "下载地址：" if include_prefix else ""
     if len(valid) == 1:
-        line = format_download_link(valid[0])
-        return f"下载地址：{line}" if include_prefix else line
+        dl = valid[0]
+        ver_tag = f"（v{dl.real_version}）" if (dl.real_version or "").strip() else ""
+        line = format_download_link(dl)
+        if include_prefix:
+            return f"下载地址{ver_tag}：{line}"
+        return f"{PAN_LABELS.get(dl.pan_type, '网盘')}{ver_tag}：{line}" if ver_tag else line
     body = "\n".join(
-        f"{PAN_LABELS.get(dl.pan_type, '网盘')}：{format_download_link(dl)}"
+        f"{PAN_LABELS.get(dl.pan_type, '网盘')}{f'（v{dl.real_version}）' if (dl.real_version or '').strip() else ''}：{format_download_link(dl)}"
         for dl in valid
     )
     return f"下载地址：\n{body}" if include_prefix else body
@@ -357,11 +360,11 @@ def update_card_download_text(
     ):
         last_idx += 1
 
-    # 识别原有的「下载地址：」前缀（同行或上一行）
+    # 识别原有的「下载地址：」前缀（同行或上一行，兼容单网盘带版本号如 下载地址（v1.40.3）：）
     has_prefix = False
-    if re.match(r"^\s*下载地址\s*[:：]", lines[first_idx]):
+    if re.match(r"^\s*下载地址(?:\s*[（(][^）)]*[）)])?\s*[:：]", lines[first_idx]):
         has_prefix = True
-    elif first_idx > 0 and re.match(r"^\s*下载地址\s*[:：]?\s*$", lines[first_idx - 1]):
+    elif first_idx > 0 and re.match(r"^\s*下载地址(?:\s*[（(][^）)]*[）)])?\s*[:：]?\s*$", lines[first_idx - 1]):
         first_idx -= 1
         has_prefix = True
 
