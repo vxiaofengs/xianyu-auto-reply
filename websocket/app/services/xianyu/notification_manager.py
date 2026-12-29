@@ -106,16 +106,16 @@ class NotificationManager:
                 except Exception:
                     pass
 
-            # 构建通知内容
+            # 构建通知内容（买家与消息内容放在最底部）
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id
             item_title_line = f"商品名称: {item_title}\n" if item_title else ""
             notification_msg = f"🚨 接收消息通知\n\n" \
                              f"闲鱼账号: {account_desc}\n" \
-                             f"买家: {send_user_name} (ID: {send_user_id})\n" \
                              f"{item_title_line}" \
                              f"商品ID: {item_id or '未知'}\n" \
-                             f"消息内容: {send_message}\n" \
-                             f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+                             f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')}\n" \
+                             f"买家: {send_user_name} (ID: {send_user_id})\n" \
+                             f"消息内容: {send_message}\n\n"
 
             # 发送通知到各渠道
             notification_sent = await self._send_to_channels(

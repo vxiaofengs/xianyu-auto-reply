@@ -333,17 +333,17 @@ class AutoReplyLogsMixin:
                 except Exception:
                     pass
 
-            # 构建通知内容
+            # 构建通知内容（发送者与消息内容放在最底部，便于一眼看到重点）
             account_desc = f"{self.cookie_id}({remark})" if remark else self.cookie_id
             notification_content = "【闲鱼消息】\n"
             notification_content += f"闲鱼账号: {account_desc}\n"
-            notification_content += f"发送者: {display_sender}\n"
-            notification_content += f"消息: {send_message}\n"
             if item_title:
                 notification_content += f"商品名称: {item_title}\n"
             if item_id:
                 notification_content += f"商品ID: {item_id}\n"
-            notification_content += f"时间: {msg_time}"
+            notification_content += f"时间: {msg_time}\n"
+            notification_content += f"发送者: {display_sender}\n"
+            notification_content += f"消息: {send_message}"
             template_context = {
                 "account": account_desc,
                 "account_id": self.cookie_id,
