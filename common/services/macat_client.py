@@ -796,7 +796,9 @@ class MacatClient:
         scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
         return [item[3] for item in scored[:limit]]
 
-    async def fetch_software_detail(self, post_url: str, *, auto_relogin: bool = True) -> MacatSoftwareDetail:
+    async def fetch_software_detail(
+        self, post_url: str, *, auto_relogin: bool = True, include_downloads: bool = True
+    ) -> MacatSoftwareDetail:
         """抓取 macat.vip 软件详情页的完整文案素材（名称、版本、兼容信息、简介、亮点、截图、网盘链接）。"""
         post_id_m = re.search(r"/(\d+)\.html", post_url)
         post_id = post_id_m.group(1) if post_id_m else ""
@@ -938,7 +940,10 @@ class MacatClient:
                         continue
                 i += 1
 
-        dedup_dl, ajax_needs_login = await self._extract_page_downloads(page_html, post_id, post_url)
+        dedup_dl: list[DownloadLink] = []
+        ajax_needs_login = False
+        if include_downloads:
+            dedup_dl, ajax_needs_login = await self._extract_page_downloads(page_html, post_id, post_url)
 
         return MacatSoftwareDetail(
             post_id=post_id,

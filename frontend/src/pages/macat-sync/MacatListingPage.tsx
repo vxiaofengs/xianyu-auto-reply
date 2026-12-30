@@ -157,13 +157,43 @@ export const MacatListingPage: React.FC = () => {
   }
 
   const copyText = async (key: string, text: string, label: string) => {
+    const fallbackCopy = (val: string): boolean => {
+      const ta = document.createElement('textarea')
+      ta.value = val
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      ta.style.top = '0'
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      ta.setSelectionRange(0, val.length)
+      let ok = false
+      try {
+        ok = document.execCommand('copy')
+      } finally {
+        document.body.removeChild(ta)
+      }
+      return ok
+    }
+
     try {
-      await navigator.clipboard.writeText(text)
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text)
+      } else if (!fallbackCopy(text)) {
+        throw new Error('fallback copy failed')
+      }
       setCopiedKey(key)
       addToast({ type: 'success', message: `已复制${label}` })
       window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800)
     } catch {
-      addToast({ type: 'error', message: '复制失败，请手动选中复制' })
+      if (fallbackCopy(text)) {
+        setCopiedKey(key)
+        addToast({ type: 'success', message: `已复制${label}` })
+        window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800)
+      } else {
+        addToast({ type: 'error', message: '复制失败，请手动选中复制' })
+      }
     }
   }
 
@@ -188,7 +218,7 @@ export const MacatListingPage: React.FC = () => {
               上架素材生成（macat.vip）
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              输入软件名自动抓取 macat.vip 最新信息，生成统一标准格式的闲鱼标题、宝贝描述、卡券文案与 2 张 16:9 豆包风横版商品图。
+              输入软件名自动抓取 macat.vip 最新信息，生成统一标准格式的闲鱼标题、宝贝描述与 2 张 16:9 豆包风横版商品图（卡券与自动发货在「软件版本同步」中统一管理）。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -338,7 +368,7 @@ export const MacatListingPage: React.FC = () => {
       {/* 生成结果区 */}
       {kit && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          {/* 左列：商品标题、宝贝描述、卡券文案 */}
+          {/* 左列：商品标题、宝贝描述 */}
           <div className="xl:col-span-6 space-y-5">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-5 space-y-3">
               <div className="flex items-center justify-between">
@@ -398,45 +428,10 @@ export const MacatListingPage: React.FC = () => {
                 </button>
               </div>
               <textarea
-                rows={13}
+                rows={16}
                 value={kit.description}
                 onChange={(e) => setKit({ ...kit, description: e.target.value })}
                 className="w-full px-3 py-2.5 text-sm leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans"
-              />
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  卡券名称 & 发货文案
-                  <span className="ml-2 text-xs font-normal text-slate-400">
-                    {kit.download_url ? '已自动填入最新网盘链接' : '未登录或无网盘链接，可手动补充'}
-                  </span>
-                </h2>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => copyText('card_name', kit.card_name, '卡券名称')}
-                    className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 text-slate-300 hover:bg-slate-800 flex items-center gap-1"
-                  >
-                    {copiedKey === 'card_name' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    复制卡券名
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => copyText('card_content', kit.card_content, '卡券发货文案')}
-                    className="px-2.5 py-1 text-xs rounded-lg bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25 flex items-center gap-1"
-                  >
-                    {copiedKey === 'card_content' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    复制卡券内容
-                  </button>
-                </div>
-              </div>
-              <textarea
-                rows={7}
-                value={kit.card_content}
-                onChange={(e) => setKit({ ...kit, card_content: e.target.value })}
-                className="w-full px-3 py-2 text-xs leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>

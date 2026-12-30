@@ -15,16 +15,8 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.core.config import get_settings
-from common.services.macat_client import (
-    MacatClient,
-    MacatSoftwareDetail,
-    enrich_download_links_with_real_versions,
-)
-from common.services.macat_sync_service import (
-    build_default_card_text,
-    get_or_create_config,
-    select_download_links,
-)
+from common.services.macat_client import MacatClient, MacatSoftwareDetail
+from common.services.macat_sync_service import get_or_create_config
 
 POSTER_SUBDIR = "macat_listing"
 DEFAULT_ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
@@ -107,21 +99,6 @@ def build_listing_copy(detail: MacatSoftwareDetail) -> dict[str, Any]:
         "如您认为本店宝贝侵权，请如实告知，本店将立即下架相关宝贝"
     )
 
-    chosen_dls = select_download_links(detail.downloads)
-    primary_dl = chosen_dls[0] if chosen_dls else None
-    card_content = (
-        build_default_card_text(chosen_dls)
-        if chosen_dls
-        else (
-            "🔥 自动发货｜下单后及时处理\n"
-            "📌 拍前请查看商品详情，按照说明操作使用；一个订单对应一次服务。\n"
-            "⏰ 客服在线：09:00-24:00，夜间可留言，看到后及时回复。\n\n"
-            "下载地址：（请填入网盘下载地址与密码）\n\n\n"
-            "💡💡如遇弹窗提示软件已损坏或者无法安装，是三方软件安装包的正常提示，需要开启相关安全权限，"
-            "具体可参考 https://www.macat.vip/496.html 中详细指引哈"
-        )
-    )
-
     # 凑齐 4 条功能亮点用于 2x2 功能介绍卡片（过滤其中的网址）
     features = [
         {"title": _strip_urls(f.get("title") or ""), "desc": _strip_urls(f.get("desc") or "")}
@@ -152,14 +129,14 @@ def build_listing_copy(detail: MacatSoftwareDetail) -> dict[str, Any]:
         "summary": summary,
         "features": features,
         "description": description,
-        "card_name": title,
-        "card_content": card_content,
+        "card_name": "",
+        "card_content": "",
         "cover_image": detail.cover_image,
         "screenshots": detail.screenshots,
         "post_url": detail.post_url,
         "post_title": detail.post_title,
-        "download_url": primary_dl.url if primary_dl else "",
-        "download_pwd": primary_dl.pwd if primary_dl else "",
+        "download_url": "",
+        "download_pwd": "",
     }
 
 
@@ -590,16 +567,7 @@ async def generate_listing_kit(
                 return {"success": False, "message": f"在 macat.vip 未找到「{keyword}」相关软件"}
             target_url = candidates[0]["post_url"]
 
-        if cfg.macat_username and cfg.macat_password:
-            await client.ensure_logged_in()
-
-        detail = await client.fetch_software_detail(target_url, auto_relogin=True)
-        if detail.downloads:
-            await enrich_download_links_with_real_versions(select_download_links(detail.downloads))
-        if client.cookie_refreshed:
-            cfg.macat_cookie = client.cookie_string
-            cfg.cookie_updated_at = datetime.now()
-            await session.commit()
+        detail = await client.fetch_software_detail(target_url, auto_relogin=False, include_downloads=False)
 
     listing = build_listing_copy(detail)
     poster_urls: list[str] = []
