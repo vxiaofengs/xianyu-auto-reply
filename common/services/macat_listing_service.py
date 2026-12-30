@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import html as html_lib
+import io
 import re
 import shutil
 import uuid
@@ -140,6 +141,72 @@ def build_listing_copy(detail: MacatSoftwareDetail) -> dict[str, Any]:
     }
 
 
+def _trim_icon_margins(raw_bytes: bytes) -> tuple[bytes, str]:
+    """自动裁掉 macat.vip 封面图四周的大片白边与右下角淡灰水印，把中间 App 图标放大居中输出为高清 PNG。"""
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        w, h = img.size
+        if w < 16 or h < 16:
+            return raw_bytes, "image/png"
+
+        # 合成到白底，便于统一计算非白像素包围盒
+        bg = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+        flat = Image.alpha_composite(bg, img).convert("RGB")
+        px = flat.load()
+
+        # 先检测四个角是否接近纯白（判断是否为「白底居中图标」类型的封面）
+        corners = [px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1]]
+        is_white_canvas = sum(1 for r, g, b in corners if r > 235 and g > 235 and b > 235) >= 3
+        if not is_white_canvas:
+            return raw_bytes, "image/png"
+
+        # 扫描非白主体像素；跳过右下角区域以避免把淡灰站点水印算进包围盒
+        min_x, min_y, max_x, max_y = w, h, -1, -1
+        wm_x, wm_y = int(w * 0.65), int(h * 0.78)
+        for y in range(h):
+            for x in range(w):
+                if x >= wm_x and y >= wm_y:
+                    continue
+                r, g, b = px[x, y]
+                if (255 - r) + (255 - g) + (255 - b) > 45:
+                    if x < min_x:
+                        min_x = x
+                    if x > max_x:
+                        max_x = x
+                    if y < min_y:
+                        min_y = y
+                    if y > max_y:
+                        max_y = y
+
+        if max_x <= min_x or max_y <= min_y:
+            return raw_bytes, "image/png"
+
+        bw, bh = max_x - min_x + 1, max_y - min_y + 1
+        # 只要存在明显白边（内容宽高小于原图 92%），就紧裁并等比居中放大为正方形
+        if bw < w * 0.92 or bh < h * 0.92:
+            pad = max(2, int(max(bw, bh) * 0.03))
+            cx0 = max(0, min_x - pad)
+            cy0 = max(0, min_y - pad)
+            cx1 = min(w, max_x + 1 + pad)
+            cy1 = min(h, max_y + 1 + pad)
+            cropped = img.crop((cx0, cy0, cx1, cy1))
+            cw, ch = cropped.size
+            side = max(cw, ch)
+            square = Image.new("RGBA", (side, side), (255, 255, 255, 0))
+            square.paste(cropped, ((side - cw) // 2, (side - ch) // 2), cropped)
+            target_side = max(512, side) if side < 512 else min(1024, side)
+            if target_side != side:
+                square = square.resize((target_side, target_side), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            square.save(buf, format="PNG")
+            return buf.getvalue(), "image/png"
+    except Exception as exc:
+        logger.debug(f"[macat_listing] 自动裁切图标白边失败，使用原图: {exc}")
+    return raw_bytes, ""
+
+
 async def _fetch_image_data_uri(url: str) -> str:
     if not url or not url.startswith("http"):
         return ""
@@ -152,10 +219,11 @@ async def _fetch_image_data_uri(url: str) -> str:
             resp = await client.get(url)
             if resp.status_code != 200 or not resp.content:
                 return ""
-            ctype = resp.headers.get("content-type", "image/png").split(";")[0].strip()
+            trimmed_bytes, forced_ctype = _trim_icon_margins(resp.content)
+            ctype = forced_ctype or resp.headers.get("content-type", "image/png").split(";")[0].strip()
             if not ctype.startswith("image/"):
                 ctype = "image/png"
-            b64 = base64.b64encode(resp.content).decode("ascii")
+            b64 = base64.b64encode(trimmed_bytes).decode("ascii")
             return f"data:{ctype};base64,{b64}"
     except Exception as exc:
         logger.debug(f"[macat_listing] 拉取图片失败 {url}: {exc}")
@@ -255,10 +323,10 @@ def _render_doubao_poster_1_html(data: dict[str, Any], cover_uri: str) -> str:
       padding: 0 140px; display: flex; align-items: center; gap: 112px;
     }}
     .icon-card {{
-      width: 470px; height: 470px; flex-shrink: 0; border-radius: 96px;
+      width: 490px; height: 490px; flex-shrink: 0; border-radius: 100px;
       background: #ffffff;
       box-shadow: 0 32px 72px rgba(15,23,42,0.14), 0 4px 16px rgba(15,23,42,0.06);
-      display: flex; align-items: center; justify-content: center; padding: 42px;
+      display: flex; align-items: center; justify-content: center; padding: 22px;
     }}
     .copy {{ flex: 1; min-width: 0; padding-bottom: 40px; }}
     .title {{
@@ -294,12 +362,8 @@ def _render_doubao_poster_1_html(data: dict[str, Any], cover_uri: str) -> str:
 
 
 def _render_doubao_poster_2_html(data: dict[str, Any], cover_uri: str) -> str:
-    """图 2（16:9 横版功能介绍图）：顶部小图标 + 「{软件名} 功能介绍」 + 2x2 白底功能卡片 + 底部系统适配条。"""
+    """图 2（16:9 横版功能介绍图）：顶部小图标 + 「{软件名} 功能介绍」 + 2x2 白底功能卡片 + 与首图一致的底部 24小时自动发货 横条。"""
     name = _esc(_strip_urls(data.get("full_name") or data.get("title") or ""))
-    chip = _esc(data.get("chip_text") or "Intel/M芯片")
-    min_sys = _esc(data.get("min_macos") or "12")
-    max_sys = _esc(data.get("max_macos") or "27")
-    lang = _esc(data.get("language") or "中文 / 英文")
     features = (data.get("features") or [])[:4]
 
     icon_block = (
@@ -323,25 +387,25 @@ def _render_doubao_poster_2_html(data: dict[str, Any], cover_uri: str) -> str:
 
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{_doubao_base_css()}
     .page {{
-      position: relative; z-index: 3; height: 970px;
-      padding: 64px 110px 44px; display: flex; flex-direction: column; justify-content: space-between;
+      position: relative; z-index: 3; height: 932px;
+      padding: 58px 110px 40px; display: flex; flex-direction: column; justify-content: space-between;
     }}
     .header {{ display: flex; align-items: center; gap: 36px; }}
     .mini-icon {{
       width: 132px; height: 132px; border-radius: 30px; background: #ffffff;
       box-shadow: 0 14px 32px rgba(15,23,42,0.12);
-      display: flex; align-items: center; justify-content: center; padding: 14px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; padding: 8px; flex-shrink: 0;
     }}
     .hd-title {{ font-size: 68px; font-weight: 800; color: #0f172a; line-height: 1.15; }}
     .hd-sub {{ font-size: 30px; color: #475569; margin-top: 12px; font-weight: 500; }}
     .grid {{
       display: grid; grid-template-columns: repeat(2, 1fr); gap: 34px;
-      flex: 1; align-content: center; margin-top: 20px;
+      flex: 1; align-content: center; margin-top: 16px;
     }}
     .feat-card {{
       background: rgba(255,255,255,0.88);
       border: 2px solid rgba(255,255,255,0.98);
-      border-radius: 30px; padding: 40px 42px;
+      border-radius: 30px; padding: 38px 42px;
       box-shadow: 0 18px 42px rgba(15,23,42,0.07);
       display: flex; align-items: flex-start; gap: 28px;
     }}
@@ -354,12 +418,6 @@ def _render_doubao_poster_2_html(data: dict[str, Any], cover_uri: str) -> str:
     }}
     .feat-title {{ font-size: 36px; font-weight: 800; color: #111827; line-height: 1.25; }}
     .feat-desc {{ font-size: 26px; color: #4b5563; margin-top: 14px; line-height: 1.55; }}
-    .bottom-bar-sm {{
-      position: absolute; left: 0; right: 0; bottom: 0; height: 110px;
-      background: linear-gradient(90deg, #4eb849 0%, #3aa87c 50%, #2d9fb6 100%);
-      display: flex; align-items: center; justify-content: center; gap: 68px;
-      color: #ffffff; font-size: 32px; font-weight: 600; z-index: 5;
-    }}
     </style></head><body>
       <div class="soft-glow-1"></div>
       <div class="soft-glow-2"></div>
@@ -373,12 +431,7 @@ def _render_doubao_poster_2_html(data: dict[str, Any], cover_uri: str) -> str:
         </div>
         <div class="grid">{cards_html}</div>
       </div>
-      <div class="bottom-bar-sm">
-        <span>✓ 支持 {chip}</span>
-        <span>✓ 兼容 macOS {min_sys} ~ {max_sys}</span>
-        <span>✓ {lang}</span>
-        <span>✓ 24小时自动发货</span>
-      </div>
+      <div class="bottom-banner">24小时自动发货</div>
     </body></html>"""
 
 
@@ -468,7 +521,7 @@ async def render_doubao_seedream_posters(
             f"极简高级感16:9横版软件功能介绍图，浅灰白色柔和磨砂质感背景，与主图风格完全一致。"
             f"顶部左侧有小号圆角软件图标，标题为清晰黑色粗体“{name} 功能介绍”，"
             f"画面中间整齐排列2x2共4张白色圆角毛玻璃卡片，每张卡片带绿蓝渐变数字序号和清晰中文功能说明：{feat_lines}。"
-            f"底部是草绿到青蓝渐变的细长横条，白色文字标注“支持Intel/M芯片 · 24小时自动发货”。"
+            f"底部是与主图一致的草绿到青蓝渐变通栏横条，正中间是清晰的白色大字“24小时自动发货”。"
             f"整体排版留白舒适、苹果极简风格、文字清晰无乱码。",
         ),
     ]

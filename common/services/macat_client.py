@@ -911,7 +911,7 @@ class MacatClient:
                     continue
                 if s in ("应用介绍", "应用截图", "软件介绍", "功能特色", "软件特色", "功能介绍", "更新日志", "安装方法"):
                     continue
-                s = re.sub(r"^马克喵搜集到的\s*", "", s)
+                s = re.sub(r"^(?:今天)?马克喵(?:搜集到的|分享的)?\s*", "", s)
                 clean_lines.append(s)
 
             # 找第一段较长的描述作为核心简介
