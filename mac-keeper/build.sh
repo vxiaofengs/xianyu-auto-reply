@@ -50,6 +50,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>用于查找并切回浏览器中已打开的管理后台标签页，避免重复打开新页面。</string>
 </dict>
 </plist>
 EOF

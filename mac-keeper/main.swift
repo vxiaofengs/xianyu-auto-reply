@@ -834,11 +834,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 菜单动作
 
-    @objc func openAdmin() { NSWorkspace.shared.open(kAdminURL) }
+    /// 若默认浏览器已有该管理后台的标签页，直接聚焦切回；否则新开标签页
+    private func openOrFocusURL(_ url: URL) {
+        let host = url.host ?? "127.0.0.1"
+        let port = url.port ?? 9000
+        let prefix = "\(url.scheme ?? "http")://\(host):\(port)"
+
+        DispatchQueue.global().async {
+            if self.focusExistingBrowserTab(prefix: prefix, url: url) {
+                return
+            }
+            DispatchQueue.main.async {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    private func focusExistingBrowserTab(prefix: String, url: URL) -> Bool {
+        guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
+              let bundle = Bundle(url: appURL),
+              let bundleId = bundle.bundleIdentifier else {
+            return false
+        }
+        let appName = FileManager.default.displayName(atPath: appURL.path)
+            .replacingOccurrences(of: ".app", with: "")
+        let isSafari = bundleId == "com.apple.Safari"
+        let isChromium = [
+            "com.google.Chrome",
+            "com.google.Chrome.canary",
+            "com.microsoft.edgemac",
+            "com.brave.Browser",
+            "company.thebrowser.Browser",
+            "com.vivaldi.Vivaldi",
+            "org.chromium.Chromium",
+        ].contains(bundleId)
+        guard isSafari || isChromium else { return false }
+
+        // 仅在目标浏览器已经运行时尝试切回已有标签页，避免平白拉起空窗口
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first != nil else {
+            return false
+        }
+
+        let safePrefix = prefix.replacingOccurrences(of: "\"", with: "")
+        let safeApp = appName.replacingOccurrences(of: "\"", with: "")
+        let script: String
+        if isSafari {
+            script = """
+            tell application "\(safeApp)"
+                repeat with w in windows
+                    set idx to 1
+                    repeat with t in tabs of w
+                        if (URL of t as text) starts with "\(safePrefix)" then
+                            set current tab of w to t
+                            set index of w to 1
+                            activate
+                            return "FOUND"
+                        end if
+                        set idx to idx + 1
+                    end repeat
+                end repeat
+            end tell
+            return "NOT_FOUND"
+            """
+        } else {
+            script = """
+            tell application "\(safeApp)"
+                repeat with w in windows
+                    set idx to 1
+                    repeat with t in tabs of w
+                        if (URL of t as text) starts with "\(safePrefix)" then
+                            set active tab index of w to idx
+                            set index of w to 1
+                            activate
+                            return "FOUND"
+                        end if
+                        set idx to idx + 1
+                    end repeat
+                end repeat
+            end tell
+            return "NOT_FOUND"
+            """
+        }
+        let r = runCommand("/usr/bin/osascript", ["-e", script])
+        return r.status == 0 && r.output.trimmingCharacters(in: .whitespacesAndNewlines) == "FOUND"
+    }
+
+    @objc func openAdmin() { openOrFocusURL(kAdminURL) }
 
     @objc func openPeerAdmin() {
         guard let url = currentConfig?.peerAdminURL else { return }
-        NSWorkspace.shared.open(url)
+        openOrFocusURL(url)
     }
 
     @objc func openPeerSSH() {
