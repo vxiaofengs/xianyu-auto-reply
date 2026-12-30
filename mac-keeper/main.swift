@@ -86,6 +86,20 @@ struct Config {
     let depsMode: String
     /// 管理网页监听地址：默认仅本机；0.0.0.0 可从局域网 / Tailscale 访问
     let frontendHost: String
+    /// 运行模式：active（主节点，守护本地 4 个服务）或 standby（待机操作端，常驻菜单栏不启本地服务）
+    let keeperMode: String
+    /// 对端节点信息（双机协同时使用，留空则单机模式）
+    let peerName: String
+    let peerIP: String
+    let peerPort: String
+    let peerSSH: String
+
+    var isStandby: Bool { keeperMode.lowercased() == "standby" }
+    var hasPeer: Bool { !peerIP.isEmpty }
+    var peerAdminURL: URL? {
+        guard !peerIP.isEmpty else { return nil }
+        return URL(string: "http://\(peerIP):\(peerPort.isEmpty ? "9000" : peerPort)/dashboard")
+    }
 
     static func load() -> Config? {
         guard let text = try? String(contentsOf: kConfigFile, encoding: .utf8) else { return nil }
@@ -102,9 +116,41 @@ struct Config {
         let brew = kv["BREW_PREFIX"] ?? ""
         let depsMode = kv["DEPS_MODE"] ?? "brew"
         guard depsMode == "launchd" || !brew.isEmpty else { return nil }
-        return Config(repoDir: repo, binPath: kv["BIN_PATH"] ?? "\(brew)/bin", brewPrefix: brew, depsMode: depsMode,
-                      frontendHost: kv["FRONTEND_HOST"] ?? "127.0.0.1")
+        return Config(
+            repoDir: repo,
+            binPath: kv["BIN_PATH"] ?? "\(brew)/bin",
+            brewPrefix: brew,
+            depsMode: depsMode,
+            frontendHost: kv["FRONTEND_HOST"] ?? "127.0.0.1",
+            keeperMode: kv["KEEPER_MODE"] ?? "active",
+            peerName: kv["PEER_NAME"] ?? "另一台电脑",
+            peerIP: kv["PEER_IP"] ?? "",
+            peerPort: kv["PEER_PORT"] ?? "9000",
+            peerSSH: kv["PEER_SSH"] ?? ""
+        )
     }
+}
+
+/// 更新 config.env 中的单个键值（保留其余行）
+func updateConfigKV(_ key: String, _ value: String) {
+    var lines: [String] = []
+    if let text = try? String(contentsOf: kConfigFile, encoding: .utf8) {
+        lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+    var found = false
+    for i in lines.indices {
+        if lines[i].hasPrefix("\(key)=") {
+            lines[i] = "\(key)=\"\(value)\""
+            found = true
+            break
+        }
+    }
+    if !found {
+        while let last = lines.last, last.isEmpty { lines.removeLast() }
+        lines.append("\(key)=\"\(value)\"")
+    }
+    let out = lines.joined(separator: "\n") + "\n"
+    try? out.write(to: kConfigFile, atomically: true, encoding: .utf8)
 }
 
 // MARK: - 进程与端口工具
@@ -489,8 +535,10 @@ final class ServiceManager {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     var manager: ServiceManager?
+    var currentConfig: Config?
     var setupPollTimer: Timer?
     var busyText: String?
+    private var reloadSignalSource: DispatchSourceSignal?
 
     // MARK: 防止休眠
 
@@ -504,13 +552,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applySleepPolicy() {
-        if preventSleep, sleepAssertion == 0 {
+        let shouldHold = preventSleep && !(currentConfig?.isStandby ?? false)
+        if shouldHold, sleepAssertion == 0 {
             IOPMAssertionCreateWithName(
                 kIOPMAssertPreventUserIdleSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
                 "XianyuKeeper: keep auto-reply and auto-delivery online" as CFString,
                 &sleepAssertion)
-        } else if !preventSleep, sleepAssertion != 0 {
+        } else if !shouldHold, sleepAssertion != 0 {
             IOPMAssertionRelease(sleepAssertion)
             sleepAssertion = 0
         }
@@ -528,6 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
         applySleepPolicy()
         updateIcon()
+        installReloadSignal()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
         if let cfg = Config.load() {
@@ -535,6 +585,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             firstRun()
         }
+    }
+
+    /// 收到 SIGUSR1 时热重载 config.env，在激活态与待机态之间无缝切换（不退出菜单栏图标）
+    private func installReloadSignal() {
+        signal(SIGUSR1, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        src.setEventHandler { [weak self] in self?.reloadConfigAndApplyMode() }
+        src.resume()
+        reloadSignalSource = src
+    }
+
+    private func reloadConfigAndApplyMode() {
+        guard let cfg = Config.load() else { return }
+        let wasStandby = currentConfig?.isStandby ?? false
+        currentConfig = cfg
+        if let m = manager {
+            if cfg.isStandby && !wasStandby {
+                m.stopAll()
+            } else if !cfg.isStandby && wasStandby {
+                m.startAll()
+            }
+        } else {
+            startManager(cfg)
+        }
+        applySleepPolicy()
+        updateIcon()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -596,6 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startManager(_ cfg: Config) {
+        currentConfig = cfg
         let m = ServiceManager(config: cfg)
         m.onChange = { [weak self] in self?.updateIcon() }
         m.onGaveUp = { [weak self] def in self?.sendNotice("\(def.title)反复崩溃", "已暂停，10 分钟后自动重试；也可以在闲鱼助手菜单里查看日志或立即重试。") }
@@ -607,7 +684,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         manager = m
-        m.startAll()
+        if !cfg.isStandby {
+            m.startAll()
+        }
+        applySleepPolicy()
         updateIcon()
     }
 
@@ -615,6 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var overallColor: NSColor {
         guard busyText == nil else { return .systemOrange }
+        if currentConfig?.isStandby == true { return .systemBlue }
         guard let m = manager else { return .systemRed }
         if m.dependencyError != nil { return .systemRed }
         let states = m.procs.map(\.state)
@@ -650,54 +731,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
+        let isStandby = currentConfig?.isStandby ?? false
         let header: String
         if let busy = busyText {
             header = busy
+        } else if isStandby, let cfg = currentConfig {
+            header = cfg.hasPeer ? "闲鱼助手 · 待机中（主节点：\(cfg.peerName)）" : "闲鱼助手 · 待机中"
         } else if let m = manager {
             let n = m.procs.filter { $0.state == .running }.count
-            header = m.dependencyError.map { "⚠️ \($0)" } ?? "闲鱼助手 · 运行中 \(n)/\(m.procs.count)"
+            header = m.dependencyError.map { "⚠️ \($0)" } ?? "闲鱼助手 · 激活运行中 \(n)/\(m.procs.count)"
         } else {
             header = "闲鱼助手 · 未安装"
         }
         menu.addItem(disabled(header, bold: true))
 
-        if let m = manager {
+        if let m = manager, let cfg = currentConfig {
             menu.addItem(.separator())
-            for p in m.procs {
-                let text = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: p.state.color])
-                text.append(NSAttributedString(string: "\(p.def.title)  \(p.state.label)", attributes: [
-                    .font: NSFont.menuFont(ofSize: 0),
-                ]))
-                let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-                item.attributedTitle = text
-                if p.state == .gaveUp || p.state == .blocked {
-                    item.action = #selector(retryService(_:))
-                    item.target = self
-                    item.representedObject = p.def.key
-                    item.toolTip = "点击重试"
+            if isStandby {
+                if cfg.hasPeer {
+                    menu.addItem(action("打开管理后台（\(cfg.peerName) \(cfg.peerIP)）", #selector(openPeerAdmin), key: "o"))
+                    if !cfg.peerSSH.isEmpty {
+                        menu.addItem(action("打开终端 SSH 连接（\(cfg.peerName)）", #selector(openPeerSSH)))
+                    }
+                    menu.addItem(.separator())
+                    menu.addItem(action("切换到本机激活运行（同步数据并接管）", #selector(switchToLocalActive)))
+                    menu.addItem(action("立即从\(cfg.peerName)同步数据", #selector(syncFromPeerNow)))
+                } else {
+                    menu.addItem(action("激活本机运行", #selector(switchToLocalActive)))
                 }
-                menu.addItem(item)
-            }
-            menu.addItem(.separator())
-            menu.addItem(action("打开管理后台", #selector(openAdmin), key: "o"))
-            menu.addItem(action("重启全部服务", #selector(restartAll), key: "r"))
+                menu.addItem(.separator())
+                menu.addItem(action("更新程序代码…", #selector(updateCode)))
+            } else {
+                for p in m.procs {
+                    let text = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: p.state.color])
+                    text.append(NSAttributedString(string: "\(p.def.title)  \(p.state.label)", attributes: [
+                        .font: NSFont.menuFont(ofSize: 0),
+                    ]))
+                    let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                    item.attributedTitle = text
+                    if p.state == .gaveUp || p.state == .blocked {
+                        item.action = #selector(retryService(_:))
+                        item.target = self
+                        item.representedObject = p.def.key
+                        item.toolTip = "点击重试"
+                    }
+                    menu.addItem(item)
+                }
+                menu.addItem(.separator())
+                menu.addItem(action("打开管理后台（本机）", #selector(openAdmin), key: "o"))
+                if cfg.hasPeer {
+                    menu.addItem(action("打开\(cfg.peerName)管理后台（\(cfg.peerIP)）", #selector(openPeerAdmin)))
+                    menu.addItem(action("切换到\(cfg.peerName)激活（本机转待机）", #selector(switchToPeerActive)))
+                } else {
+                    menu.addItem(action("转为待机模式（停止本机服务）", #selector(enterStandbyOnly)))
+                }
+                menu.addItem(action("重启全部服务", #selector(restartAll), key: "r"))
 
-            let logs = NSMenu()
-            for d in kServices {
-                let it = action("\(d.title)（\(d.key).log）", #selector(openLog(_:)))
-                it.representedObject = d.key
-                logs.addItem(it)
-            }
-            logs.addItem(.separator())
-            logs.addItem(action("打开日志文件夹", #selector(openLogDir)))
-            let logsItem = NSMenuItem(title: "查看日志", action: nil, keyEquivalent: "")
-            logsItem.submenu = logs
-            menu.addItem(logsItem)
+                let logs = NSMenu()
+                for d in kServices {
+                    let it = action("\(d.title)（\(d.key).log）", #selector(openLog(_:)))
+                    it.representedObject = d.key
+                    logs.addItem(it)
+                }
+                logs.addItem(.separator())
+                logs.addItem(action("打开日志文件夹", #selector(openLogDir)))
+                let logsItem = NSMenuItem(title: "查看日志", action: nil, keyEquivalent: "")
+                logsItem.submenu = logs
+                menu.addItem(logsItem)
 
-            menu.addItem(.separator())
-            menu.addItem(action("导出数据…", #selector(exportData)))
-            menu.addItem(action("导入数据…", #selector(importData)))
-            menu.addItem(action("更新程序代码…", #selector(updateCode)))
+                menu.addItem(.separator())
+                menu.addItem(action("导出数据…", #selector(exportData)))
+                menu.addItem(action("导入数据…", #selector(importData)))
+                menu.addItem(action("更新程序代码…", #selector(updateCode)))
+            }
         }
         menu.addItem(action("重新运行环境安装…", #selector(repairSetup)))
 
@@ -729,6 +835,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: 菜单动作
 
     @objc func openAdmin() { NSWorkspace.shared.open(kAdminURL) }
+
+    @objc func openPeerAdmin() {
+        guard let url = currentConfig?.peerAdminURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc func openPeerSSH() {
+        guard let sshTarget = currentConfig?.peerSSH, !sshTarget.isEmpty else { return }
+        let cmd = kSupportDir.appendingPathComponent("open-peer-ssh.command")
+        let body = "#!/bin/bash\nexec ssh \(sshTarget)\n"
+        try? body.write(to: cmd, atomically: true, encoding: .utf8)
+        chmod(cmd.path, 0o755)
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        NSWorkspace.shared.open([cmd], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    @objc func switchToLocalActive() {
+        guard let cfg = currentConfig else { return }
+        let script = cfg.repoDir + "/scripts/switch-host.sh"
+        if cfg.hasPeer && FileManager.default.isExecutableFile(atPath: script) {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "切换到本机激活运行？"
+            alert.informativeText = "会自动将「\(cfg.peerName)」切为待机模式（若在线）、同步最新数据到本机，并启动本机服务接管。"
+            alert.addButton(withTitle: "立即切换")
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            runSwitchScript(script, arg: "to-local", busy: "正在同步数据并切换到本机激活…")
+        } else {
+            updateConfigKV("KEEPER_MODE", "active")
+            reloadConfigAndApplyMode()
+        }
+    }
+
+    @objc func switchToPeerActive() {
+        guard let cfg = currentConfig else { return }
+        let script = cfg.repoDir + "/scripts/switch-host.sh"
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "切换到「\(cfg.peerName)」激活运行？"
+        alert.informativeText = "会停止本机服务并转为待机模式，将本机最新数据同步到「\(cfg.peerName)」并拉起对方服务。"
+        alert.addButton(withTitle: "立即切换")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if FileManager.default.isExecutableFile(atPath: script) {
+            manager?.stopAll(sync: true)
+            runSwitchScript(script, arg: "to-home", busy: "正在同步数据并切换到\(cfg.peerName)…")
+        } else {
+            updateConfigKV("KEEPER_MODE", "standby")
+            reloadConfigAndApplyMode()
+        }
+    }
+
+    @objc func enterStandbyOnly() {
+        updateConfigKV("KEEPER_MODE", "standby")
+        reloadConfigAndApplyMode()
+    }
+
+    @objc func syncFromPeerNow() {
+        guard let cfg = currentConfig else { return }
+        let script = cfg.repoDir + "/scripts/switch-host.sh"
+        guard FileManager.default.isExecutableFile(atPath: script) else { return }
+        runSwitchScript(script, arg: "sync", busy: "正在从\(cfg.peerName)同步数据…")
+    }
+
+    private func runSwitchScript(_ script: String, arg: String, busy: String) {
+        busyText = busy
+        updateIcon()
+        DispatchQueue.global().async {
+            let r = runCommand("/bin/bash", [script, arg])
+            DispatchQueue.main.async {
+                self.busyText = nil
+                self.reloadConfigAndApplyMode()
+                let alert = NSAlert()
+                if r.status == 0 {
+                    alert.messageText = arg == "sync" ? "数据同步完成" : "切换完成"
+                    alert.informativeText = String(r.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(1000))
+                } else {
+                    alert.alertStyle = .critical
+                    alert.messageText = "操作失败"
+                    alert.informativeText = String(r.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(1200))
+                }
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
 
     @objc func restartAll() { manager?.restartAll() }
 

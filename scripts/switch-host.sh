@@ -20,7 +20,8 @@ PLIST_LABEL="local.xianyu.hotsync"
 PLIST_PATH="$HOME/Library/LaunchAgents/$PLIST_LABEL.plist"
 DB_NAME="xianyu_auto_reply"
 
-# 默认配置（可在 ~/.config/xianyu-sync.env 中覆盖）
+# 默认配置（可在 ~/.config/xianyu-sync.env 或 XianyuKeeper/config.env 中覆盖）
+KEEPER_CONFIG="$HOME/Library/Application Support/XianyuKeeper/config.env"
 HOME_SSH="vxiaofengs@100.120.162.79"
 HOME_IP="100.120.162.79"
 HOME_PORT="9000"
@@ -28,7 +29,12 @@ HOME_SSH_KEY="$HOME/.ssh/id_ed25519"
 LOCAL_MYSQL_BIN="/opt/homebrew/opt/mysql@8.4/bin"
 OFFLINE_THRESHOLD=2
 
+if [ -f "$KEEPER_CONFIG" ]; then source "$KEEPER_CONFIG"; fi
 if [ -f "$SYNC_ENV" ]; then source "$SYNC_ENV"; fi
+HOME_SSH="${PEER_SSH:-$HOME_SSH}"
+HOME_IP="${PEER_IP:-$HOME_IP}"
+HOME_PORT="${PEER_PORT:-$HOME_PORT}"
+LOCAL_MYSQL_BIN="${MYSQL_BIN:-${BREW_PREFIX:-/opt/homebrew}/opt/mysql@8.4/bin}"
 mkdir -p "$STATE_DIR"
 
 SSH_OPTS=(-i "$HOME_SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
@@ -52,8 +58,44 @@ LAST_SYNC_AT="$LAST_SYNC_AT"
 EOF
 }
 
+set_local_mode() {
+  local mode="$1"
+  mkdir -p "$(dirname "$KEEPER_CONFIG")"
+  if [ -f "$KEEPER_CONFIG" ] && grep -qE '^KEEPER_MODE=' "$KEEPER_CONFIG"; then
+    sed -i '' -E "s|^KEEPER_MODE=.*|KEEPER_MODE=\"$mode\"|" "$KEEPER_CONFIG"
+  else
+    printf 'KEEPER_MODE="%s"\n' "$mode" >> "$KEEPER_CONFIG"
+  fi
+  # 若菜单栏 App 正在运行，发 SIGUSR1 热切换模式（不退出图标）；否则仅在 active 时拉起
+  if pgrep -x XianyuKeeper >/dev/null 2>&1; then
+    pkill -USR1 -x XianyuKeeper 2>/dev/null || true
+  elif [ "$mode" = "active" ]; then
+    open -a "/Applications/闲鱼助手.app"
+  fi
+}
+
+set_home_mode() {
+  local mode="$1"
+  ssh "${SSH_OPTS[@]}" "$HOME_SSH" "
+    CFG=\"\$HOME/Library/Application Support/XianyuKeeper/config.env\"
+    mkdir -p \"\$(dirname \"\$CFG\")\"
+    if [ -f \"\$CFG\" ] && grep -qE '^KEEPER_MODE=' \"\$CFG\"; then
+      sed -i '' -E 's|^KEEPER_MODE=.*|KEEPER_MODE=\"$mode\"|' \"\$CFG\"
+    else
+      printf 'KEEPER_MODE=\"%s\"\n' '$mode' >> \"\$CFG\"
+    fi
+    if pgrep -x XianyuKeeper >/dev/null 2>&1; then
+      pkill -USR1 -x XianyuKeeper 2>/dev/null || true
+    elif [ '$mode' = 'active' ]; then
+      open -a '/Applications/闲鱼助手.app'
+    fi
+  " 2>/dev/null || true
+}
+
 is_local_running() {
-  pgrep -x XianyuKeeper >/dev/null 2>&1
+  # 本机真正处于激活运行态（8089 后台接口在监听，或非 standby 模式下的 XianyuKeeper）
+  curl -sf --max-time 2 "http://127.0.0.1:8089/health" >/dev/null 2>&1 || \
+    ( [ "${KEEPER_MODE:-active}" != "standby" ] && pgrep -x XianyuKeeper >/dev/null 2>&1 )
 }
 
 is_home_http_ok() {
@@ -146,14 +188,18 @@ stop_home_app() {
 cmd_status() {
   load_state
   local local_st="已停止" home_st="离线 / 不可达"
-  is_local_running && local_st="运行中 (http://127.0.0.1:9000)"
+  if is_local_running; then
+    local_st="激活运行中 (http://127.0.0.1:9000)"
+  elif pgrep -x XianyuKeeper >/dev/null 2>&1; then
+    local_st="待机常驻中（仅操作端，本地服务未启）"
+  fi
   if is_home_http_ok; then
-    home_st="运行中 (http://${HOME_IP}:${HOME_PORT})"
+    home_st="激活运行中 (http://${HOME_IP}:${HOME_PORT})"
   elif is_home_ssh_ok; then
-    home_st="电脑在线但闲鱼助手未启动"
+    home_st="电脑在线（待机或未启动）"
   fi
   echo "本机（公司电脑）：$local_st"
-  echo "家里主节点（${HOME_IP}）：${home_st}"
+  echo "对端节点（${HOME_IP}）：${home_st}"
   echo "最近热同步时间：${LAST_SYNC_AT}（连续失败次数：${FAIL_COUNT}）"
   if launchctl print "gui/$(id -u)/$PLIST_LABEL" >/dev/null 2>&1; then
     echo "定时热同步任务：已启用（每 10 分钟）"
@@ -198,53 +244,55 @@ ${REPO_DIR}/scripts/switch-host.sh to-local
 
 cmd_to_local() {
   load_state
-  log "==> 开始切换到本机（公司电脑）接管..."
+  log "==> 开始切换到本机激活接管..."
   if is_home_ssh_ok; then
-    log "家里电脑 SSH 可达，先停止家里闲鱼助手并拉取最后一次快照..."
-    stop_home_app
+    log "对端 SSH 可达，先将对端转为待机模式并拉取最后一次快照..."
+    set_home_mode "standby"
+    sleep 3
     pull_db_from_home || log "拉取最后快照失败，将使用上次热同步数据"
     LAST_SYNC_AT="$(date '+%Y-%m-%d %H:%M:%S')"
     save_state
   else
-    log "家里电脑当前离线，直接使用最近热同步数据（${LAST_SYNC_AT}）接管"
+    log "对端当前离线，直接使用最近热同步数据（${LAST_SYNC_AT}）接管"
   fi
 
-  open -a "/Applications/闲鱼助手.app"
-  log "已启动本机闲鱼助手，等待服务就绪..."
+  set_local_mode "active"
+  log "已将本机切为激活态，等待服务就绪..."
   for _ in $(seq 1 20); do
     if curl -sf --max-time 3 "http://127.0.0.1:9000/" >/dev/null 2>&1; then
-      log "✅ 切换完成！本机接管运行中：http://127.0.0.1:9000"
+      log "✅ 切换完成！本机激活运行中：http://127.0.0.1:9000"
       exit 0
     fi
     sleep 2
   done
-  log "本机闲鱼助手已启动（网页端口仍在初始化，请稍候访问 http://127.0.0.1:9000）"
+  log "本机已切为激活态（网页端口仍在初始化，请稍候访问 http://127.0.0.1:9000）"
 }
 
 cmd_to_home() {
   load_state
-  log "==> 开始切回家里主节点（${HOME_IP}）..."
+  log "==> 开始切回对端主节点（${HOME_IP}）..."
   if ! is_home_ssh_ok; then
-    log "✗ 无法 SSH 连接到家里电脑（${HOME_SSH}），请确认家里电脑已开机且 Tailscale 在线"
+    log "✗ 无法 SSH 连接到对端（${HOME_SSH}），请确认对方已开机且 Tailscale 在线"
     exit 1
   fi
-  stop_local_app
-  stop_home_app
+  set_local_mode "standby"
+  set_home_mode "standby"
+  sleep 3
   push_db_to_home
-  ssh "${SSH_OPTS[@]}" "$HOME_SSH" 'open -a "/Applications/闲鱼助手.app"'
-  log "已启动家里闲鱼助手，等待服务就绪..."
+  set_home_mode "active"
+  log "已将对端切为激活态、本机转为待机常驻，等待对端服务就绪..."
   for _ in $(seq 1 25); do
     if is_home_http_ok; then
       FAIL_COUNT=0
       OFFLINE_ALERTED=0
       LAST_SYNC_AT="$(date '+%Y-%m-%d %H:%M:%S')"
       save_state
-      log "✅ 切换完成！家里主节点运行中：http://${HOME_IP}:${HOME_PORT}"
+      log "✅ 切换完成！对端激活运行中：http://${HOME_IP}:${HOME_PORT}，本机已转待机操作端"
       exit 0
     fi
     sleep 2
   done
-  log "家里闲鱼助手已启动（请稍候访问 http://${HOME_IP}:${HOME_PORT}）"
+  log "对端已切为激活态（请稍候访问 http://${HOME_IP}:${HOME_PORT}）"
 }
 
 cmd_install_cron() {
