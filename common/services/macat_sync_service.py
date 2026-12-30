@@ -13,10 +13,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.db.macat_sync_schema import ensure_macat_sync_tables
+from common.models.auto_reply_message_log import XYAutoReplyMessageLog
 from common.models.card import Card
 from common.models.card_item_relation import CardItemRelation
 from common.models.default_reply import DefaultReply
@@ -24,6 +25,7 @@ from common.models.macat_sync import MacatItemMapping, MacatSyncConfig, MacatSyn
 from common.models.notification_channel import NotificationChannel
 from common.models.xy_account import XYAccount
 from common.models.xy_catalog_item import XYCatalogItem
+from common.models.xy_order import XYOrder
 from common.services.macat_client import (
     PAN_URL_REGEX,
     DownloadLink,
@@ -119,14 +121,217 @@ async def _dispatch_to_user_channels(
     return False, f"{success_label}失败，请检查通知配置"
 
 
+_INVALID_ORDER_STATUSES = {"cancelled", "refunded", "pending_payment"}
+
+
+def _format_pct_change(current: float, previous: float) -> str:
+    if previous <= 0:
+        return "新上榜" if current > 0 else "持平"
+    pct = ((current - previous) / previous) * 100.0
+    if abs(pct) < 0.5:
+        return "持平"
+    sign = "+" if pct > 0 else ""
+    return f"{sign}{pct:.0f}%"
+
+
+async def build_daily_sales_report(
+    session: AsyncSession,
+    owner_id: int,
+    *,
+    now: Optional[datetime] = None,
+) -> str:
+    """汇总昨日成交、今日实时、近7天/本月累计、昨日热销、商品7日趋势、咨询互动与异常提醒。"""
+    try:
+        now = now or datetime.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        yesterday_start = today_start - timedelta(days=1)
+        prev_day_start = today_start - timedelta(days=2)
+        last7_start = today_start - timedelta(days=7)
+        prev7_start = today_start - timedelta(days=14)
+        month_start = today_start.replace(day=1)
+        query_since = min(prev7_start, month_start)
+
+        # 加载商品名映射，便于展示可读商品标题
+        item_rows = (
+            await session.execute(
+                select(XYCatalogItem.item_id, XYCatalogItem.title).where(XYCatalogItem.owner_id == owner_id)
+            )
+        ).all()
+        title_map: dict[str, str] = {str(r[0]): str(r[1] or "").strip() for r in item_rows if r[0]}
+
+        order_time_col = func.coalesce(XYOrder.placed_at, XYOrder.created_at)
+        orders = (
+            await session.execute(
+                select(XYOrder).where(
+                    XYOrder.owner_id == owner_id,
+                    (order_time_col >= query_since) | (XYOrder.status == "pending_ship"),
+                )
+            )
+        ).scalars().all()
+
+        def _item_label(order: XYOrder) -> str:
+            iid = str(order.item_id or "").strip()
+            if iid and title_map.get(iid):
+                return title_map[iid]
+            snap = order.item_snapshot if isinstance(order.item_snapshot, dict) else {}
+            snap_title = str(snap.get("title") or snap.get("item_title") or "").strip()
+            return snap_title or iid or "未知商品"
+
+        yest_cnt = yest_amt = prev_day_cnt = 0.0
+        today_cnt = today_amt = 0.0
+        last7_cnt = last7_amt = month_cnt = month_amt = 0.0
+        yest_buyers: set[str] = set()
+        yest_refund_cnt = 0
+        yest_refund_amt = 0.0
+        pending_ship_cnt = 0
+        recent_fail_cnt = 0
+
+        yest_by_item: dict[str, list[float]] = {}  # label -> [cnt, amt]
+        last7_by_item: dict[str, int] = {}
+        prev7_by_item: dict[str, int] = {}
+
+        for o in orders:
+            st = (o.status or "").strip().lower()
+            amt = float(o.amount or 0)
+            ot = o.placed_at or o.created_at
+            if ot is not None and ot.tzinfo is not None:
+                ot = ot.replace(tzinfo=None)
+
+            if st == "pending_ship":
+                pending_ship_cnt += 1
+            if o.delivery_fail_reason and ot and ot >= (now - timedelta(hours=24)):
+                recent_fail_cnt += 1
+
+            if ot is None:
+                continue
+
+            if st in ("refunded", "cancelled") and yesterday_start <= ot < today_start:
+                yest_refund_cnt += 1
+                yest_refund_amt += amt
+
+            if st in _INVALID_ORDER_STATUSES:
+                continue
+
+            label = _item_label(o)
+            if today_start <= ot:
+                today_cnt += 1
+                today_amt += amt
+            if yesterday_start <= ot < today_start:
+                yest_cnt += 1
+                yest_amt += amt
+                if o.buyer_id:
+                    yest_buyers.add(str(o.buyer_id))
+                bucket = yest_by_item.setdefault(label, [0.0, 0.0])
+                bucket[0] += 1
+                bucket[1] += amt
+            elif prev_day_start <= ot < yesterday_start:
+                prev_day_cnt += 1
+
+            if last7_start <= ot < today_start:
+                last7_cnt += 1
+                last7_amt += amt
+                last7_by_item[label] = last7_by_item.get(label, 0) + 1
+            elif prev7_start <= ot < last7_start:
+                prev7_by_item[label] = prev7_by_item.get(label, 0) + 1
+
+            if ot >= month_start:
+                month_cnt += 1
+                month_amt += amt
+
+        # 昨日咨询人数 & 自动回复成功次数（排除 auto_delivery 发货日志）
+        msg_rows = (
+            await session.execute(
+                select(
+                    XYAutoReplyMessageLog.sender_user_id,
+                    XYAutoReplyMessageLog.reply_strategy,
+                    XYAutoReplyMessageLog.send_status,
+                ).where(
+                    XYAutoReplyMessageLog.owner_id == owner_id,
+                    XYAutoReplyMessageLog.created_at >= yesterday_start,
+                    XYAutoReplyMessageLog.created_at < today_start,
+                )
+            )
+        ).all()
+        consult_users: set[str] = set()
+        auto_replied = 0
+        for uid, strategy, send_st in msg_rows:
+            if (strategy or "") == "auto_delivery":
+                continue
+            if uid:
+                consult_users.add(str(uid))
+            if (send_st or "") in ("sent", "success"):
+                auto_replied += 1
+
+        yest_dod = _format_pct_change(yest_cnt, prev_day_cnt)
+        lines = [
+            f"📊【昨日销售简报（{yesterday_start.strftime('%m-%d')}）】",
+            f"• 昨日成交：{int(yest_cnt)} 单 / ¥{yest_amt:.2f}（较前日 {yest_dod}）",
+            f"• 今日实时：{int(today_cnt)} 单 / ¥{today_amt:.2f}",
+            f"• 近7天累计：{int(last7_cnt)} 单 / ¥{last7_amt:.2f}｜本月累计：{int(month_cnt)} 单 / ¥{month_amt:.2f}",
+        ]
+
+        if yest_by_item:
+            top_yest = sorted(yest_by_item.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[:3]
+            lines.append("• 昨日热销 Top 3：")
+            for idx, (name, (cnt, amt)) in enumerate(top_yest, start=1):
+                lines.append(f"  {idx}. {name}（{int(cnt)} 单 / ¥{amt:.2f}）")
+        else:
+            lines.append("• 昨日热销：昨日暂无有效成交")
+
+        # 商品销售趋势（近7天 vs 前7天）
+        all_trend_items = set(last7_by_item.keys()) | set(prev7_by_item.keys())
+        if all_trend_items:
+            ranked_trends = sorted(
+                all_trend_items,
+                key=lambda k: (-last7_by_item.get(k, 0), -(last7_by_item.get(k, 0) - prev7_by_item.get(k, 0)), k),
+            )[:5]
+            lines.append("• 商品销售趋势（近7天 vs 前7天）：")
+            for name in ranked_trends:
+                cur7 = last7_by_item.get(name, 0)
+                pre7 = prev7_by_item.get(name, 0)
+                if pre7 == 0 and cur7 > 0:
+                    icon, delta_txt = "🆕", "新上榜"
+                elif cur7 > pre7:
+                    icon, delta_txt = "📈", f"较前7天 {_format_pct_change(cur7, pre7)}"
+                elif cur7 < pre7:
+                    icon, delta_txt = "📉", f"较前7天 {_format_pct_change(cur7, pre7)}"
+                else:
+                    icon, delta_txt = "➡️", "持平"
+                lines.append(f"  {icon} {name}：{cur7} 单（{delta_txt}）")
+
+        conv_txt = ""
+        if consult_users:
+            conv_rate = min(100.0, (len(yest_buyers) / len(consult_users)) * 100.0)
+            conv_txt = f" · 转化率约 {conv_rate:.0f}%"
+        lines.append(f"• 咨询互动：昨日咨询 {len(consult_users)} 人 · 自动回复 {auto_replied} 次{conv_txt}")
+
+        alerts: list[str] = []
+        if pending_ship_cnt > 0:
+            alerts.append(f"待发货 {pending_ship_cnt} 单")
+        if recent_fail_cnt > 0:
+            alerts.append(f"24h发货失败 {recent_fail_cnt} 单")
+        if yest_refund_cnt > 0:
+            alerts.append(f"昨日退款/取消 {yest_refund_cnt} 单（¥{yest_refund_amt:.2f}）")
+        if alerts:
+            lines.append(f"• 异常提醒：⚠️ {'｜'.join(alerts)}")
+        else:
+            lines.append("• 异常提醒：✅ 无待发货/发货失败及退款异常")
+
+        return "\n".join(lines)
+    except Exception as exc:
+        logger.warning(f"[macat_sync] 生成每日销售简报失败 owner={owner_id}: {exc}")
+        return ""
+
+
 async def send_macat_update_notification(
     session: AsyncSession,
     owner_id: int,
     updates: list[dict[str, Any]],
     *,
     channel_id: Optional[int] = None,
+    sales_report: str = "",
 ) -> tuple[bool, str]:
-    """通过用户已配置的消息通知渠道发送软件版本更新汇总提醒。"""
+    """通过用户已配置的消息通知渠道发送软件版本更新汇总提醒（定时任务附带每日销售简报）。"""
     if not updates:
         return False, "无更新项"
 
@@ -142,6 +347,9 @@ async def send_macat_update_notification(
         lines.append(f"   版本：{u.get('old_version') or '未知'} -> {u.get('new_version')}")
         lines.append(f"   建议标题：{u.get('new_title')}")
         lines.append(f"   卡券：{card_state}")
+    if sales_report:
+        lines.append("")
+        lines.append(sales_report)
     lines.append("")
     lines.append(f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     return await _dispatch_to_user_channels(
@@ -160,8 +368,9 @@ async def send_macat_run_receipt_notification(
     failed: int,
     next_run_at: Optional[datetime] = None,
     channel_id: Optional[int] = None,
+    sales_report: str = "",
 ) -> tuple[bool, str]:
-    """定时自动同步无新版本时，发送一条简洁的执行回执通知。"""
+    """定时自动同步无新版本时，发送一条简洁的执行回执与每日销售简报。"""
     lines = [
         "【Mac软件版本同步完成】",
         "本次每日自动同步已执行完毕，暂未发现新版本更新。",
@@ -169,6 +378,10 @@ async def send_macat_run_receipt_notification(
     ]
     if next_run_at:
         lines.append(f"下次随机执行：{next_run_at.strftime('%Y-%m-%d %H:%M:%S')}")
+    if sales_report:
+        lines.append("")
+        lines.append(sales_report)
+    lines.append("")
     lines.append(f"完成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     return await _dispatch_to_user_channels(
         session, owner_id, "\n".join(lines), channel_id=channel_id, success_label="发送执行回执"
@@ -1059,12 +1272,17 @@ async def run_sync_for_owner(
                 await asyncio.sleep(random.uniform(5.0, 12.0))
 
     notify_note = ""
+    sales_report = ""
+    if not dry_run and trigger_type == "scheduled":
+        sales_report = await build_daily_sales_report(session, owner_id)
+
     if not dry_run and updated_items_for_notify:
         notified, notify_msg = await send_macat_update_notification(
             session,
             owner_id,
             updated_items_for_notify,
             channel_id=cfg.notify_channel_id,
+            sales_report=sales_report,
         )
         notify_note = f"；{notify_msg}"
         if notified and updated_log_ids:
@@ -1085,6 +1303,7 @@ async def run_sync_for_owner(
             failed=failed_cnt,
             next_run_at=cfg.next_run_at,
             channel_id=cfg.notify_channel_id,
+            sales_report=sales_report,
         )
         notify_note = f"；{notify_msg}"
 
