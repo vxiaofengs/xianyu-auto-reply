@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from loguru import logger
@@ -207,20 +208,174 @@ def _trim_icon_margins(raw_bytes: bytes) -> tuple[bytes, str]:
     return raw_bytes, ""
 
 
+async def _search_itunes_mac_icon(client: httpx.AsyncClient, name: str) -> str:
+    """渠道 1：通过 Apple iTunes Search API 获取 Mac App Store 官方 512px 图标。"""
+    clean_name = re.sub(r"\s+", " ", (name or "").strip())
+    if not clean_name:
+        return ""
+    norm_q = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", clean_name.lower())
+    base_q = re.sub(r"\b(?:pro|plus|studio|ultimate|for\s*mac)\b", "", clean_name, flags=re.I).strip()
+    norm_base = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", base_q.lower())
+
+    queries = [clean_name]
+    if base_q and base_q.lower() != clean_name.lower():
+        queries.append(base_q)
+
+    for q in queries:
+        for country in ("us", "cn"):
+            try:
+                resp = await client.get(
+                    "https://itunes.apple.com/search",
+                    params={"term": q, "entity": "macSoftware", "limit": 6, "country": country},
+                )
+                if resp.status_code != 200:
+                    continue
+                for item in resp.json().get("results") or []:
+                    track = str(item.get("trackName") or "").strip()
+                    art = str(item.get("artworkUrl512") or item.get("artworkUrl100") or "").strip()
+                    if not track or not art:
+                        continue
+                    norm_t = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", track.lower())
+                    if (
+                        (norm_q and (norm_q == norm_t or norm_q in norm_t or norm_t in norm_q))
+                        or (len(norm_base) >= 4 and (norm_base == norm_t or norm_t.startswith(norm_base)))
+                    ):
+                        return art.replace("100x100bb", "512x512bb")
+            except Exception:
+                continue
+    return ""
+
+
+async def _search_setapp_icon(client: httpx.AsyncClient, name: str) -> str:
+    """渠道 2：从 Setapp 官方应用页提取高清官方图标。"""
+    base = re.sub(r"\b(?:for\s*mac)\b", "", (name or ""), flags=re.I).strip()
+    no_pro = re.sub(r"\b(?:pro|plus|studio)\b", "", base, flags=re.I).strip()
+    slugs: list[str] = []
+    for cand in (base, no_pro):
+        s = re.sub(r"[^a-z0-9]+", "-", cand.lower()).strip("-")
+        if s and s not in slugs:
+            slugs.append(s)
+        s2 = re.sub(r"[^a-z0-9]+", "", cand.lower())
+        if s2 and s2 not in slugs:
+            slugs.append(s2)
+
+    for slug in slugs[:4]:
+        try:
+            resp = await client.get(f"https://setapp.com/apps/{slug}")
+            if resp.status_code != 200:
+                continue
+            m = re.search(r"https://store\.setapp\.com/[^\s\"',>]+-icon-\d+\.(?:png|webp)", resp.text, re.I)
+            if m:
+                raw_url = m.group(0)
+                return re.sub(r"width=\d+", "width=512", raw_url)
+        except Exception:
+            continue
+    return ""
+
+
+async def _search_homebrew_homepage_icon(client: httpx.AsyncClient, name: str) -> str:
+    """渠道 3：通过 Homebrew Cask API 定位软件官网，提取官网高清图标 / SVG 图标 / apple-touch-icon。"""
+    base = re.sub(r"\b(?:for\s*mac)\b", "", (name or ""), flags=re.I).strip()
+    no_pro = re.sub(r"\b(?:pro|plus|studio)\b", "", base, flags=re.I).strip()
+    slugs: list[str] = []
+    for cand in (base, no_pro):
+        s = re.sub(r"[^a-z0-9]+", "-", cand.lower()).strip("-")
+        if s and s not in slugs:
+            slugs.append(s)
+        s2 = re.sub(r"[^a-z0-9]+", "", cand.lower())
+        if s2 and s2 not in slugs:
+            slugs.append(s2)
+
+    homepage = ""
+    for slug in slugs[:4]:
+        try:
+            r = await client.get(f"https://formulae.brew.sh/api/cask/{slug}.json")
+            if r.status_code == 200:
+                homepage = str(r.json().get("homepage") or "").strip()
+                if homepage:
+                    break
+        except Exception:
+            continue
+    if not homepage:
+        return ""
+
+    candidates: list[tuple[int, str]] = []
+    try:
+        rh = await client.get(homepage)
+        if rh.status_code == 200 and rh.text:
+            html_text = rh.text
+            for m in re.finditer(r"<link\b[^>]+>", html_text, re.I):
+                tag = m.group(0)
+                rel_m = re.search(r'rel=["\']([^"\']+)["\']', tag, re.I)
+                href_m = re.search(r'href=["\']([^"\']+)["\']', tag, re.I)
+                if not rel_m or not href_m:
+                    continue
+                rel = rel_m.group(1).lower()
+                href = html_lib.unescape(href_m.group(1)).strip()
+                if "apple-touch-icon" in rel or "icon" in rel:
+                    if href.startswith("data:image/svg+xml"):
+                        candidates.append((512, href))
+                    elif not href.startswith("data:"):
+                        sz_m = re.search(r'sizes=["\'](\d+)', tag, re.I)
+                        sz = int(sz_m.group(1)) if sz_m else (256 if "apple-touch-icon" in rel else 64)
+                        if sz >= 128 or "apple-touch-icon" in rel or href.lower().endswith(".svg"):
+                            candidates.append((sz, urljoin(homepage, href)))
+    except Exception:
+        pass
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return candidates[0][1]
+
+    host = (urlparse(homepage).hostname or "").strip()
+    if host:
+        return f"https://www.google.com/s2/favicons?domain={host}&sz=256"
+    return ""
+
+
+async def resolve_official_app_icon(software_name: str) -> str:
+    """从官方渠道获取 App Icon（优先级：Mac App Store > Setapp > Homebrew 官网图标），不使用 macat.vip 图片。"""
+    name = _clean_short_name(software_name)
+    if not name:
+        return ""
+    async with httpx.AsyncClient(
+        timeout=8.0,
+        follow_redirects=True,
+        headers={"User-Agent": DEFAULT_UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
+    ) as client:
+        for fn in (_search_itunes_mac_icon, _search_setapp_icon, _search_homebrew_homepage_icon):
+            try:
+                icon = await fn(client, name)
+                if icon:
+                    logger.info(f"[macat_listing] 命中官方图标 ({fn.__name__}) {name} -> {icon[:90]}")
+                    return icon
+            except Exception as exc:
+                logger.debug(f"[macat_listing] {fn.__name__} 获取图标失败 {name}: {exc}")
+    return ""
+
+
 async def _fetch_image_data_uri(url: str) -> str:
-    if not url or not url.startswith("http"):
+    if not url:
+        return ""
+    if url.startswith("data:image/"):
+        return url
+    if not url.startswith("http"):
         return ""
     try:
         async with httpx.AsyncClient(
             timeout=12.0,
             follow_redirects=True,
-            headers={"User-Agent": DEFAULT_UA, "Referer": "https://www.macat.vip/"},
+            headers={"User-Agent": DEFAULT_UA},
         ) as client:
             resp = await client.get(url)
             if resp.status_code != 200 or not resp.content:
                 return ""
+            raw_ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+            if "svg" in raw_ctype or url.lower().split("?")[0].endswith(".svg"):
+                b64 = base64.b64encode(resp.content).decode("ascii")
+                return f"data:image/svg+xml;base64,{b64}"
             trimmed_bytes, forced_ctype = _trim_icon_margins(resp.content)
-            ctype = forced_ctype or resp.headers.get("content-type", "image/png").split(";")[0].strip()
+            ctype = forced_ctype or raw_ctype or "image/png"
             if not ctype.startswith("image/"):
                 ctype = "image/png"
             b64 = base64.b64encode(trimmed_bytes).decode("ascii")
@@ -651,6 +806,9 @@ async def generate_listing_kit(
         detail = await client.fetch_software_detail(target_url, auto_relogin=False, include_downloads=False)
 
     listing = build_listing_copy(detail)
+    # App Icon 统一从官方渠道（Mac App Store / Setapp / 软件官网）获取，不使用 macat.vip 站内封面图
+    official_icon = await resolve_official_app_icon(listing.get("full_name") or listing.get("title") or "")
+    listing["cover_image"] = official_icon
     poster_urls: list[str] = []
     image_error = ""
     if render_images:
