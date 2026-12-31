@@ -836,12 +836,10 @@ async def sync_single_item(
         existing_cards = await _find_item_cards(session, owner_id, item_id)
         needs_create_card = len(existing_cards) == 0
         text_cards = [c for c in existing_cards if (c.type or "").lower() == "text" and c.text_content]
-        needs_pan_backfill = any(count_card_pan_links(c.text_content or "") < MAX_CARD_PAN_LINKS for c in text_cards)
 
-        # 快速路径：已有关联卡券、已有双网盘且无新版本时，顺手补齐默认回复后直接跳过详情页
+        # 快速路径：已有关联卡券且无新版本时，不比对/不改动卡券内容，顺手补齐默认回复后直接跳过详情页
         if (
             not needs_create_card
-            and not needs_pan_backfill
             and hit_version
             and not is_newer_version(hit_version, current_version)
             and not force_update
@@ -910,8 +908,13 @@ async def sync_single_item(
             return {"success": False, "status": "failed", "message": msg}
 
         has_new_version = is_newer_version(latest_version, current_version)
-        if not has_new_version and not needs_create_card and not needs_pan_backfill and not force_update:
+        if not has_new_version and not needs_create_card and not force_update:
+            reply_created = False
+            if not dry_run:
+                reply_created = await _ensure_item_default_reply(session, item)
             msg = f"已是最新版本（当前 {current_version or '未知'}，macat 最新 {latest_version}）"
+            if reply_created:
+                msg += "，已自动补齐默认回复"
             mapping.last_status = "up_to_date"
             mapping.last_message = msg
             log_entry.status = "up_to_date"
@@ -938,8 +941,6 @@ async def sync_single_item(
             )
             if needs_create_card:
                 msg = f"[试检] 未关联卡券，将自动创建并关联（版本 {latest_version}）；下载地址：{dl_info}"
-            elif not has_new_version and needs_pan_backfill:
-                msg = f"[试检] 版本已是最新（{latest_version}），将补充/优化双网盘地址：{dl_info}"
             else:
                 msg = f"[试检] 发现新版本 {current_version or '无'} -> {latest_version}；下载地址：{dl_info}"
             mapping.last_status = "pending"
@@ -971,7 +972,7 @@ async def sync_single_item(
             await session.commit()
             return {"success": False, "status": "failed", "message": msg}
 
-        # 2. 无卡券则自动创建并关联（随机 1~8 秒延时）；有卡券则按版本更新或补充双网盘；同步补齐默认回复
+        # 2. 无卡券则自动创建并关联（随机 1~8 秒延时）；有卡券仅在监测到新版本（或手动强制同步）时更新；同步补齐默认回复
         card_updated = False
         card_created_name = ""
         card_delay = 0
@@ -1002,42 +1003,18 @@ async def sync_single_item(
             )
             card_updated = True
             card_created_name = new_card_name
-        elif chosen_dls and text_cards and (has_new_version or force_update or needs_pan_backfill):
+        elif chosen_dls and text_cards and (has_new_version or force_update):
             for card in text_cards:
                 new_text, changed = update_card_download_text(card.text_content or "", chosen_dls)
                 if changed:
                     card.text_content = new_text
                     card_updated = True
-                if has_new_version or force_update:
-                    new_card_name = format_card_name(card.name or "", item_title, latest_version)
-                    if new_card_name and new_card_name != (card.name or ""):
-                        card.name = new_card_name
-                        card_updated = True
+                new_card_name = format_card_name(card.name or "", item_title, latest_version)
+                if new_card_name and new_card_name != (card.name or ""):
+                    card.name = new_card_name
+                    card_updated = True
 
         reply_created = await _ensure_item_default_reply(session, item)
-
-        # 若仅触发了双网盘补充检查但实际未产生变更（例如该软件在站点本身只有 1 个相同网盘），记为已最新
-        if not has_new_version and not needs_create_card and not card_updated and not force_update:
-            msg = f"已是最新版本（当前 {current_version or '未知'}，macat 最新 {latest_version}）"
-            if reply_created:
-                msg += "，已自动补齐默认回复"
-            mapping.last_status = "up_to_date"
-            mapping.last_message = msg
-            log_entry.status = "up_to_date"
-            log_entry.message = msg
-            session.add(log_entry)
-            await session.commit()
-            return {
-                "success": True,
-                "status": "up_to_date",
-                "message": msg,
-                "current_version": current_version,
-                "latest_version": latest_version,
-                "post_url": release.post_url,
-                "post_title": release.post_title,
-                "download_url": primary_dl.url if primary_dl else "",
-                "download_pwd": primary_dl.pwd if primary_dl else "",
-            }
 
         # 计算建议修改的新标题（仅当有版本更新时需要通知去改闲鱼商品标题）
         new_title = (
