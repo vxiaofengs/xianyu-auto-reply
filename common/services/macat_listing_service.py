@@ -235,203 +235,230 @@ def _esc(val: str) -> str:
 
 
 def _doubao_base_css() -> str:
-    """1:1 复刻豆包 16:9 横版极简浅灰白磨砂 + 绿蓝渐变横条视觉风格。"""
+    """1:1 方图（1080×1080）高转化闲鱼商品图视觉风格：淡蓝紫光晕 + 浅灰白底 + 斜切双色底栏。"""
     return """
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      width: 1920px; height: 1080px; overflow: hidden;
+      width: 1080px; height: 1080px; overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      background: linear-gradient(135deg, #e7ebf2 0%, #f5f7fb 46%, #e4e9f2 100%);
-      color: #111827;
+      background: #eff2f8;
+      color: #0f172a;
       position: relative;
     }
-    .soft-glow-1 {
-      position: absolute; width: 920px; height: 920px; border-radius: 50%;
-      background: radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0) 68%);
-      top: -280px; left: -120px;
+    .bg-top {
+      position: absolute; top: 0; left: 0; right: 0; height: 590px;
+      background:
+        radial-gradient(ellipse 90% 80% at 15% 15%, rgba(165, 180, 252, 0.55) 0%, rgba(165, 180, 252, 0) 65%),
+        radial-gradient(ellipse 80% 75% at 88% 12%, rgba(196, 181, 253, 0.50) 0%, rgba(196, 181, 253, 0) 65%),
+        linear-gradient(180deg, #dde4f7 0%, #cfd8f3 58%, #e5eaf6 100%);
     }
-    .soft-glow-2 {
-      position: absolute; width: 820px; height: 820px; border-radius: 50%;
-      background: radial-gradient(circle, rgba(56,189,248,0.12) 0%, rgba(56,189,248,0) 70%);
-      bottom: -240px; right: -120px;
+    .bg-bottom {
+      position: absolute; top: 585px; left: 0; right: 0; bottom: 0;
+      background: linear-gradient(180deg, #f3f5fa 0%, #e7ecf5 100%);
     }
-    /* 右侧极淡抽象 macOS 窗口/开关几何装饰 */
-    .deco-win-top {
-      position: absolute; top: 82px; right: 108px; width: 320px; height: 118px;
-      border-radius: 26px; background: rgba(255,255,255,0.45);
-      border: 2px solid rgba(255,255,255,0.75);
-      box-shadow: 0 18px 40px rgba(15,23,42,0.05);
-      padding: 24px 28px;
+    .footer-bar {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 158px;
+      background: linear-gradient(90deg, #f5dca8 0%, #ecc57d 100%);
+      display: flex; align-items: center; justify-content: flex-end;
+      padding-right: 48px;
+      z-index: 10;
+      box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.10);
     }
-    .deco-bar-teal {
-      width: 140px; height: 18px; border-radius: 999px;
-      background: linear-gradient(90deg, rgba(45,176,178,0.45), rgba(56,189,248,0.28));
-      margin-bottom: 18px;
+    .footer-left {
+      position: absolute; left: 0; top: -12px; bottom: 0; width: 475px;
+      background: linear-gradient(135deg, #16325c 0%, #1d4278 100%);
+      clip-path: polygon(0 0, 88% 0, 100% 100%, 0 100%);
+      border-top-right-radius: 26px;
+      display: flex; flex-direction: column; justify-content: center;
+      padding: 10px 0 6px 46px;
+      z-index: 12;
+      box-shadow: 8px 0 24px rgba(15, 23, 42, 0.18);
     }
-    .deco-bar-gray {
-      width: 220px; height: 14px; border-radius: 999px;
-      background: rgba(148,163,184,0.22);
+    .footer-left-top {
+      font-size: 40px; font-weight: 900; color: #fde047;
+      line-height: 1.1; letter-spacing: 2px;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.25);
     }
-    .deco-win-bot {
-      position: absolute; bottom: 158px; right: 92px; width: 360px; height: 190px;
-      border-radius: 28px; background: rgba(255,255,255,0.42);
-      border: 2px solid rgba(255,255,255,0.72);
-      box-shadow: 0 18px 40px rgba(15,23,42,0.05);
-      padding: 28px 32px;
+    .footer-left-sub {
+      font-size: 62px; font-weight: 900; color: #ffffff;
+      line-height: 1.12; letter-spacing: 3px; margin-top: 2px;
+      text-shadow: 0 3px 10px rgba(0,0,0,0.22);
     }
-    .deco-pill {
-      position: absolute; bottom: 205px; left: 820px; width: 320px; height: 64px;
-      border-radius: 999px; background: rgba(255,255,255,0.52);
-      border: 2px solid rgba(255,255,255,0.8);
-      box-shadow: 0 12px 28px rgba(15,23,42,0.06);
-      display: flex; align-items: center; padding: 8px;
-    }
-    .deco-pill-knob {
-      width: 118px; height: 48px; border-radius: 999px;
-      background: linear-gradient(90deg, rgba(148,163,184,0.38), rgba(203,213,225,0.28));
-    }
-    .bottom-banner {
-      position: absolute; left: 0; right: 0; bottom: 0; height: 148px;
-      background: linear-gradient(90deg, #4eb849 0%, #3aa87c 50%, #2d9fb6 100%);
-      display: flex; align-items: center; justify-content: center;
-      color: #ffffff; font-size: 62px; font-weight: 700; letter-spacing: 3px;
-      box-shadow: 0 -10px 30px rgba(45,159,182,0.18);
-      z-index: 5;
+    .footer-right {
+      font-size: 56px; font-weight: 900; color: #991b1b;
+      letter-spacing: 2px;
+      text-shadow: 0 0 8px rgba(255,255,255,0.92), 0 2px 4px rgba(255,255,255,0.85);
+      z-index: 11;
     }
     """
 
 
 def _render_doubao_poster_1_html(data: dict[str, Any], cover_uri: str) -> str:
-    """图 1（16:9 横版主图）：左侧大号圆角白底官方图标 + 右侧纯黑大标题与简介 + 底部绿蓝渐变「24小时自动发货」。"""
-    name = _esc(_strip_urls(data.get("full_name") or data.get("title") or ""))
-    tagline = _esc(_strip_urls(data.get("tagline") or "Mac 专业效率工具"))
-    summary = _esc(_strip_urls(data.get("summary") or "")[:68])
+    """图 1（1:1 方图首图）：顶部软件名 + 单行简短介绍 + 居中大号图标 + 永久激活 + 左下24小时自动发货 / 右下仅支持Mac系统。"""
+    raw_name = _strip_urls(str(data.get("full_name") or data.get("title") or ""))
+    raw_tagline = _strip_urls(str(data.get("tagline") or "Mac 专业效率工具"))
+    # 去掉副标题可能冗余的括号尾巴，确保单行紧凑清晰
+    raw_tagline = re.sub(r"[（(][^）)]*[）)]\s*$", "", raw_tagline).strip() or raw_tagline
+    if len(raw_tagline) > 22:
+        raw_tagline = raw_tagline[:22].rstrip("，,、 ")
 
-    # 根据软件名长度动态微调标题字号，保证单行或紧凑展示不溢出
-    raw_len = len(str(data.get("full_name") or ""))
-    title_size = 96 if raw_len <= 16 else (82 if raw_len <= 24 else 68)
+    name = _esc(raw_name)
+    tagline = _esc(raw_tagline)
+
+    title_size = 98 if len(raw_name) <= 13 else (82 if len(raw_name) <= 18 else 66)
+    sub_size = 42 if len(raw_tagline) <= 16 else 36
 
     img_block = (
-        f'<img src="{cover_uri}" style="width:100%;height:100%;object-fit:contain;border-radius:64px;" />'
+        f'<img src="{cover_uri}" style="width:100%;height:100%;object-fit:contain;border-radius:80px;" />'
         if cover_uri
-        else f'<div style="font-size:148px;font-weight:800;color:#2d9fb6;">{_esc(name[:2].upper())}</div>'
+        else f'<div style="font-size:148px;font-weight:900;color:#1d4e89;">{_esc(raw_name[:2].upper())}</div>'
     )
 
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{_doubao_base_css()}
-    .main {{
-      position: relative; z-index: 3; height: 932px;
-      padding: 0 140px; display: flex; align-items: center; gap: 112px;
+    .wrap {{
+      position: relative; z-index: 5; height: 922px;
+      display: flex; flex-direction: column; align-items: center;
+      padding: 54px 56px 24px;
     }}
-    .icon-card {{
-      width: 490px; height: 490px; flex-shrink: 0; border-radius: 100px;
-      background: #ffffff;
-      box-shadow: 0 32px 72px rgba(15,23,42,0.14), 0 4px 16px rgba(15,23,42,0.06);
-      display: flex; align-items: center; justify-content: center; padding: 22px;
-    }}
-    .copy {{ flex: 1; min-width: 0; padding-bottom: 40px; }}
     .title {{
-      font-size: {title_size}px; font-weight: 800; color: #0f172a;
-      line-height: 1.12; letter-spacing: -1.5px;
+      font-size: {title_size}px; font-weight: 900; letter-spacing: -1px; line-height: 1.08;
+      background: linear-gradient(180deg, #0b1c36 0%, #1d4e89 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      text-align: center; max-width: 968px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }}
-    .tagline {{
-      font-size: 46px; font-weight: 700; color: #1f2937;
-      margin-top: 26px; line-height: 1.3;
+    .subtitle {{
+      margin-top: 20px; font-size: {sub_size}px; font-weight: 600; color: #3b2314;
+      text-align: center; max-width: 968px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      letter-spacing: 1px;
     }}
-    .desc {{
-      font-size: 34px; font-weight: 400; color: #374151;
-      margin-top: 30px; line-height: 1.62; max-width: 860px;
+    .icon-wrap {{
+      margin-top: 44px; width: 440px; height: 440px; border-radius: 96px;
+      background: #ffffff;
+      box-shadow: 0 28px 64px rgba(15, 23, 42, 0.22), 0 6px 18px rgba(15, 23, 42, 0.10);
+      display: flex; align-items: center; justify-content: center; padding: 18px;
+    }}
+    .badge-row {{
+      margin-top: 44px; display: flex; align-items: center; justify-content: center;
+    }}
+    .badge {{
+      display: inline-flex; align-items: center; gap: 14px;
+      padding: 14px 48px; border-radius: 999px;
+      background: linear-gradient(90deg, #dc2626 0%, #c83e2b 55%, #d97706 100%);
+      box-shadow: 0 12px 28px rgba(220, 38, 38, 0.30);
+      color: #fffbeb; font-size: 44px; font-weight: 800; letter-spacing: 3px;
+    }}
+    .badge-check {{
+      color: #fde047; font-size: 46px; font-weight: 900; line-height: 1;
     }}
     </style></head><body>
-      <div class="soft-glow-1"></div>
-      <div class="soft-glow-2"></div>
-      <div class="deco-win-top"><div class="deco-bar-teal"></div><div class="deco-bar-gray"></div></div>
-      <div class="deco-pill"><div class="deco-pill-knob"></div></div>
-      <div class="deco-win-bot"><div class="deco-bar-teal" style="width:200px;"></div><div class="deco-bar-gray" style="width:270px;margin-bottom:16px;"></div><div class="deco-bar-gray" style="width:190px;"></div></div>
-
-      <div class="main">
-        <div class="icon-card">{img_block}</div>
-        <div class="copy">
-          <div class="title">{name}</div>
-          <div class="tagline">{tagline}</div>
-          <div class="desc">{summary}</div>
+      <div class="bg-top"></div>
+      <div class="bg-bottom"></div>
+      <div class="wrap">
+        <div class="title">{name}</div>
+        <div class="subtitle">{tagline}</div>
+        <div class="icon-wrap">{img_block}</div>
+        <div class="badge-row">
+          <div class="badge"><span class="badge-check">✓</span><span>永久激活</span></div>
         </div>
       </div>
-
-      <div class="bottom-banner">24小时自动发货</div>
+      <div class="footer-bar">
+        <div class="footer-left">
+          <div class="footer-left-top">24小时</div>
+          <div class="footer-left-sub">自动发货</div>
+        </div>
+        <div class="footer-right">仅支持Mac系统</div>
+      </div>
     </body></html>"""
 
 
 def _render_doubao_poster_2_html(data: dict[str, Any], cover_uri: str) -> str:
-    """图 2（16:9 横版功能介绍图）：顶部小图标 + 「{软件名} 功能介绍」 + 2x2 白底功能卡片 + 与首图一致的底部 24小时自动发货 横条。"""
-    name = _esc(_strip_urls(data.get("full_name") or data.get("title") or ""))
+    """图 2（1:1 方图核心功能图）：顶部小图标 + 「{软件名} 核心功能」 + 4 条全宽精排卡片 + 同款斜切双色底栏。"""
+    raw_name = _strip_urls(str(data.get("full_name") or data.get("title") or ""))
+    name = _esc(raw_name)
+    chip = _esc(data.get("chip_text") or "Intel / Apple M 系列芯片")
     features = (data.get("features") or [])[:4]
+    hd_size = 54 if len(raw_name) <= 14 else (46 if len(raw_name) <= 20 else 38)
 
     icon_block = (
         f'<img src="{cover_uri}" style="width:100%;height:100%;object-fit:contain;border-radius:20px;" />'
         if cover_uri
-        else f'<div style="font-size:42px;font-weight:800;color:#2d9fb6;">{_esc(name[:2].upper())}</div>'
+        else f'<div style="font-size:40px;font-weight:900;color:#1d4e89;">{_esc(raw_name[:2].upper())}</div>'
     )
 
     cards_html = ""
     for idx, f in enumerate(features, start=1):
         ft = _esc(_strip_urls(f.get("title") or f"核心功能 {idx}"))
-        fd = _esc(_strip_urls(f.get("desc") or "")[:64])
+        fd = _esc(_strip_urls(f.get("desc") or "")[:44])
         cards_html += f"""
-        <div class="feat-card">
-          <div class="feat-num">0{idx}</div>
+        <div class="card">
+          <div class="num">0{idx}</div>
           <div style="flex:1;min-width:0;">
-            <div class="feat-title">{ft}</div>
-            <div class="feat-desc">{fd}</div>
+            <div class="c-title">{ft}</div>
+            <div class="c-desc">{fd}</div>
           </div>
         </div>"""
 
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{_doubao_base_css()}
-    .page {{
-      position: relative; z-index: 3; height: 932px;
-      padding: 58px 110px 40px; display: flex; flex-direction: column; justify-content: space-between;
+    .wrap {{
+      position: relative; z-index: 5; height: 922px;
+      display: flex; flex-direction: column;
+      padding: 46px 56px 26px;
     }}
-    .header {{ display: flex; align-items: center; gap: 36px; }}
+    .header {{
+      display: flex; align-items: center; gap: 28px; margin-bottom: 30px;
+    }}
     .mini-icon {{
-      width: 132px; height: 132px; border-radius: 30px; background: #ffffff;
-      box-shadow: 0 14px 32px rgba(15,23,42,0.12);
+      width: 112px; height: 112px; border-radius: 26px; background: #ffffff;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
       display: flex; align-items: center; justify-content: center; padding: 8px; flex-shrink: 0;
     }}
-    .hd-title {{ font-size: 68px; font-weight: 800; color: #0f172a; line-height: 1.15; }}
-    .hd-sub {{ font-size: 30px; color: #475569; margin-top: 12px; font-weight: 500; }}
-    .grid {{
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 34px;
-      flex: 1; align-content: center; margin-top: 16px;
+    .hd-title {{
+      font-size: {hd_size}px; font-weight: 900; line-height: 1.15;
+      background: linear-gradient(180deg, #0b1c36 0%, #1d4e89 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }}
-    .feat-card {{
-      background: rgba(255,255,255,0.88);
-      border: 2px solid rgba(255,255,255,0.98);
-      border-radius: 30px; padding: 38px 42px;
-      box-shadow: 0 18px 42px rgba(15,23,42,0.07);
-      display: flex; align-items: flex-start; gap: 28px;
+    .hd-sub {{
+      font-size: 28px; font-weight: 600; color: #475569; margin-top: 8px;
     }}
-    .feat-num {{
-      width: 76px; height: 76px; border-radius: 22px; flex-shrink: 0;
-      background: linear-gradient(135deg, #4eb849 0%, #2d9fb6 100%);
-      color: #ffffff; font-size: 32px; font-weight: 800;
+    .list {{
+      display: flex; flex-direction: column; gap: 22px; flex: 1; justify-content: center;
+    }}
+    .card {{
+      background: rgba(255, 255, 255, 0.92);
+      border: 2px solid rgba(255, 255, 255, 0.98);
+      border-radius: 26px; padding: 24px 32px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.07);
+      display: flex; align-items: center; gap: 26px;
+    }}
+    .num {{
+      width: 68px; height: 68px; border-radius: 20px; flex-shrink: 0;
+      background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+      color: #ffffff; font-size: 30px; font-weight: 900;
       display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 10px 22px rgba(45,159,182,0.25);
+      box-shadow: 0 8px 18px rgba(37, 99, 235, 0.25);
     }}
-    .feat-title {{ font-size: 36px; font-weight: 800; color: #111827; line-height: 1.25; }}
-    .feat-desc {{ font-size: 26px; color: #4b5563; margin-top: 14px; line-height: 1.55; }}
+    .c-title {{ font-size: 34px; font-weight: 800; color: #0f172a; line-height: 1.2; }}
+    .c-desc {{ font-size: 25px; color: #475569; margin-top: 8px; line-height: 1.4; }}
     </style></head><body>
-      <div class="soft-glow-1"></div>
-      <div class="soft-glow-2"></div>
-      <div class="page">
+      <div class="bg-top"></div>
+      <div class="bg-bottom"></div>
+      <div class="wrap">
         <div class="header">
           <div class="mini-icon">{icon_block}</div>
-          <div>
-            <div class="hd-title">{name} 功能介绍</div>
-            <div class="hd-sub">专为 macOS 打造的高效工具 · 永久激活安装</div>
+          <div style="min-width:0;">
+            <div class="hd-title">{name} 核心功能</div>
+            <div class="hd-sub">永久激活安装 · 支持 {chip}</div>
           </div>
         </div>
-        <div class="grid">{cards_html}</div>
+        <div class="list">{cards_html}</div>
       </div>
-      <div class="bottom-banner">24小时自动发货</div>
+      <div class="footer-bar">
+        <div class="footer-left">
+          <div class="footer-left-top">24小时</div>
+          <div class="footer-left-sub">自动发货</div>
+        </div>
+        <div class="footer-right">仅支持Mac系统</div>
+      </div>
     </body></html>"""
 
 
@@ -452,7 +479,7 @@ def _cleanup_old_posters(base_dir: Path, keep: int = 30) -> None:
 
 
 async def render_local_doubao_posters(data: dict[str, Any]) -> list[str]:
-    """本地引擎：使用 Playwright 渲染 2 张 1:1 豆包同款 1920x1080 横版商品图。"""
+    """本地引擎：使用 Playwright 渲染 2 张 1:1 方图（1080×1080）闲鱼商品图。"""
     from playwright.async_api import async_playwright
 
     static_root = Path(get_settings().static_dir)
@@ -472,7 +499,7 @@ async def render_local_doubao_posters(data: dict[str, Any]) -> list[str]:
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         try:
-            page = await browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+            page = await browser.new_page(viewport={"width": 1080, "height": 1080}, device_scale_factor=1)
             for filename, html_content in html_pages:
                 await page.set_content(html_content, wait_until="load")
                 out_path = out_dir / filename
@@ -510,19 +537,20 @@ async def render_doubao_seedream_posters(
     prompts = [
         (
             "doubao_1_main.png",
-            f"极简高级感16:9横版电商商品主图，浅灰白色柔和磨砂质感背景，点缀极淡的半透明玻璃光斑与抽象macOS窗口线条。"
-            f"画面左侧居中放置一个大号白色圆角方形App图标卡片（带柔和阴影），画面右侧排版清晰工整的黑色粗体主标题“{name}”，"
-            f"下方深灰色副标题“{tagline}”，再下方两行简洁说明文字“{summary}”。"
-            f"画面最底部是一整条从草绿色平滑渐变到青蓝色的通栏横条，横条正中间是清晰的白色大字“24小时自动发货”。"
-            f"整体干净克制、苹果极简商务风、中文文字清晰锐利无错字。",
+            f"极简高转化1:1正方形电商商品主图，上半部分柔和淡蓝紫色光晕背景，下半部分浅灰白色干净背景，无任何水印与网址。"
+            f"顶部居中超大深蓝色粗体主标题“{name}”（不含版本号），紧接下方一行清晰的深色简短介绍“{tagline}”。"
+            f"画面正中央放置一个超大号白色圆角方形App图标卡片（带柔和立体阴影）。"
+            f"图标正下方居中仅放一个红金渐变圆角胶囊徽章“✓ 永久激活”。"
+            f"最底部是一条斜切双色通栏：左下角深海军蓝块内为亮黄色“24小时”加白色粗体“自动发货”，右下角暖金色块内为醒目深红色粗体“仅支持Mac系统”。"
+            f"中文文字清晰锐利无错字。",
         ),
         (
             "doubao_2_features.png",
-            f"极简高级感16:9横版软件功能介绍图，浅灰白色柔和磨砂质感背景，与主图风格完全一致。"
-            f"顶部左侧有小号圆角软件图标，标题为清晰黑色粗体“{name} 功能介绍”，"
-            f"画面中间整齐排列2x2共4张白色圆角毛玻璃卡片，每张卡片带绿蓝渐变数字序号和清晰中文功能说明：{feat_lines}。"
-            f"底部是与主图一致的草绿到青蓝渐变通栏横条，正中间是清晰的白色大字“24小时自动发货”。"
-            f"整体排版留白舒适、苹果极简风格、文字清晰无乱码。",
+            f"极简高转化1:1正方形软件核心功能介绍图，与主图完全一致的淡蓝紫光晕与浅灰白背景，无水印无网址。"
+            f"顶部左侧小号圆角软件图标，标题为深蓝粗体“{name} 核心功能”，副标“永久激活安装”。"
+            f"画面中间纵向整齐排列4张白色圆角卡片，每张卡片带蓝色数字序号和清晰中文功能说明：{feat_lines}。"
+            f"最底部与主图完全一致的斜切双色通栏：左下深蓝块“24小时自动发货”，右下暖金块“仅支持Mac系统”。"
+            f"整体干净清晰无乱码。",
         ),
     ]
 
@@ -539,7 +567,7 @@ async def render_doubao_seedream_posters(
             body: dict[str, Any] = {
                 "model": use_model,
                 "prompt": prompt,
-                "size": "1280x720",
+                "size": "1024x1024",
                 "response_format": "url",
                 "watermark": False,
             }

@@ -23,7 +23,7 @@ import {
 import { useUIStore } from '@/store/uiStore'
 import { getApiErrorMessage } from '@/utils/apiError'
 
-const POSTER_LABELS = ['图1 · 16:9 横版主图（24小时自动发货）', '图2 · 16:9 横版功能介绍']
+const POSTER_LABELS = ['图1 · 1:1 闲鱼首图（1080×1080）', '图2 · 1:1 核心功能图（1080×1080）']
 
 export const MacatListingPage: React.FC = () => {
   const { addToast } = useUIStore()
@@ -145,7 +145,7 @@ export const MacatListingPage: React.FC = () => {
       })
       if (res.success && res.data?.posters?.length) {
         setKit((prev) => (prev ? { ...prev, posters: res.data!.posters, image_engine: targetEngine } : prev))
-        addToast({ type: 'success', message: res.message || '已重新生成 2 张 16:9 横版图' })
+        addToast({ type: 'success', message: res.message || '已重新生成 2 张 1:1 方图' })
       } else {
         addToast({ type: 'error', message: res.message || '重新生成失败' })
       }
@@ -218,7 +218,7 @@ export const MacatListingPage: React.FC = () => {
               上架素材生成（macat.vip）
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              输入软件名自动抓取 macat.vip 最新信息，生成统一标准格式的闲鱼标题、宝贝描述与 2 张 16:9 豆包风横版商品图（卡券与自动发货在「软件版本同步」中统一管理）。
+              输入软件名自动抓取 macat.vip 最新信息，生成统一标准格式的闲鱼标题、宝贝描述与 2 张 1:1 方图（1080×1080）商品图（卡券与自动发货在「软件版本同步」中统一管理）。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -232,7 +232,7 @@ export const MacatListingPage: React.FC = () => {
                     : 'text-slate-500 dark:text-slate-300 hover:text-white'
                 }`}
               >
-                本地豆包风（免费 16:9）
+                本地渲染（免费 1:1）
               </button>
               <button
                 type="button"
@@ -436,13 +436,13 @@ export const MacatListingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* 右列：2 张 16:9 豆包风横版商品图 */}
+          {/* 右列：2 张 1:1 方图商品图 */}
           <div className="xl:col-span-6 space-y-5">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                   <ImageIcon className="w-4 h-4 text-blue-500" />
-                  16:9 横版商品图（{kit.image_engine === 'doubao' ? '豆包 Seedream AI' : '本地豆包风 1920×1080'}）
+                  1:1 方图商品图（{kit.image_engine === 'doubao' ? '豆包 Seedream AI' : '本地渲染 1080×1080'}）
                 </h2>
                 <div className="flex items-center gap-2">
                   <button
@@ -489,9 +489,9 @@ export const MacatListingPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* 2 张 16:9 横版海报展示 */}
+              {/* 2 张 1:1 方图海报并排展示 */}
               {kit.posters.length > 0 ? (
-                <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {kit.posters.map((url, idx) => (
                     <div
                       key={url}
@@ -500,7 +500,7 @@ export const MacatListingPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setPreviewImg(url)}
-                        className="aspect-video w-full overflow-hidden bg-slate-900 block hover:opacity-95 transition-opacity"
+                        className="aspect-square w-full overflow-hidden bg-slate-900 block hover:opacity-95 transition-opacity"
                       >
                         <img src={url} alt={POSTER_LABELS[idx] || `图${idx + 1}`} className="w-full h-full object-cover" />
                       </button>
