@@ -197,9 +197,15 @@ async def build_daily_sales_report(
             if ot is not None and ot.tzinfo is not None:
                 ot = ot.replace(tzinfo=None)
 
-            if st == "pending_ship":
+            if st == "pending_ship" and ot and ot >= last7_start:
                 pending_ship_cnt += 1
-            if o.delivery_fail_reason and ot and ot >= (now - timedelta(hours=24)):
+            if (
+                o.delivery_fail_reason
+                and st not in _INVALID_ORDER_STATUSES
+                and "未付款" not in str(o.delivery_fail_reason)
+                and ot
+                and ot >= (now - timedelta(hours=24))
+            ):
                 recent_fail_cnt += 1
 
             if ot is None:
@@ -352,9 +358,20 @@ async def send_macat_update_notification(
         lines.append(sales_report)
     lines.append("")
     lines.append(f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    return await _dispatch_to_user_channels(
+    ok, msg = await _dispatch_to_user_channels(
         session, owner_id, "\n".join(lines), channel_id=channel_id, success_label="发送提醒"
     )
+    # 汇总消息发完后，把每个有更新商品的「建议标题」单独发一条纯文本消息，方便手机长按一键复制
+    if ok:
+        for u in updates:
+            title_only = str(u.get("new_title") or "").strip()
+            if not title_only:
+                continue
+            await asyncio.sleep(0.3)
+            await _dispatch_to_user_channels(
+                session, owner_id, title_only, channel_id=channel_id, success_label="发送建议标题"
+            )
+    return ok, msg
 
 
 async def send_macat_run_receipt_notification(
