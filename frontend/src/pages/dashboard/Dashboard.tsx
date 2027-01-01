@@ -6,8 +6,6 @@ import { type AdminStats, type TodayStats, getAdminStats, getTodayStats } from '
 import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
 import { OrderAmountChart } from '@/components/common/OrderAmountChart'
-import { PublicAdvertisements } from '@/components/common/PublicAdvertisements'
-import { usePublicAdvertisements } from '@/components/common/usePublicAdvertisements'
 
 interface DashboardStats {
   totalAccounts: number
@@ -39,8 +37,6 @@ export function Dashboard() {
   })
   const [adminStats, setAdminStats] = useState<AdminStats | null>(null)
   const [todayStats, setTodayStats] = useState<TodayStats | null>(null)
-  const advertisements = usePublicAdvertisements()
-  const { loadAds } = advertisements
 
   /** 加载基础统计数据 */
   const loadStats = async () => {
@@ -100,7 +96,6 @@ export function Dashboard() {
     // 异步独立加载各个模块，不互相等待
     loadStats()
     loadAdminStats()
-    loadAds()
   }
 
   useEffect(() => {
@@ -229,7 +224,81 @@ export function Dashboard() {
         )}
       </div>
 
-      <PublicAdvertisements placement="dashboard" {...advertisements} />
+      {/* Today Stats - 今日统计（管理员专属） */}
+      {user?.is_admin && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.25, duration: 0.3 }}
+          className="vben-card"
+        >
+          <div className="vben-card-header">
+            <h2 className="vben-card-title flex items-center gap-2">
+              <Calendar className="w-4 h-4" />
+              今日统计（管理员）
+            </h2>
+          </div>
+          <div className="vben-card-body">
+            {adminStatsLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
+              </div>
+            ) : todayStats ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-4">
+                <div className="text-center p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-100 dark:border-blue-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <Users className="w-5 h-5 text-blue-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-blue-600">{todayStats.today_users}</p>
+                  <p className="text-sm text-slate-500">今日新增用户</p>
+                </div>
+                <div className="text-center p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-100 dark:border-green-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <Activity className="w-5 h-5 text-green-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-green-600">{todayStats.today_accounts}</p>
+                  <p className="text-sm text-slate-500">今日新增账号</p>
+                </div>
+                <div className="text-center p-3 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-100 dark:border-purple-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <ShoppingCart className="w-5 h-5 text-purple-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-purple-600">{todayStats.today_orders}</p>
+                  <p className="text-sm text-slate-500">今日订单</p>
+                </div>
+                <div className="text-center p-3 bg-cyan-50 dark:bg-cyan-900/20 rounded-lg border border-cyan-100 dark:border-cyan-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <DollarSign className="w-5 h-5 text-cyan-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-cyan-600">{todayStats.today_agent_orders ?? 0}</p>
+                  <p className="text-sm text-slate-500">今日代销订单</p>
+                </div>
+                <div className="text-center p-3 bg-rose-50 dark:bg-rose-900/20 rounded-lg border border-rose-100 dark:border-rose-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <span className="text-rose-500 text-xl font-bold">￥</span>
+                  </div>
+                  <p className="text-2xl font-bold text-rose-600">¥{todayStats.today_amount?.toFixed(2) || '0.00'}</p>
+                  <p className="text-sm text-slate-500">今日订单金额</p>
+                </div>
+                <div className="text-center p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg border border-emerald-100 dark:border-emerald-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <Package className="w-5 h-5 text-emerald-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-emerald-600">{todayStats.today_shipped}</p>
+                  <p className="text-sm text-slate-500">今日已发货</p>
+                </div>
+                <div className="text-center p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg border border-amber-100 dark:border-amber-800">
+                  <div className="flex items-center justify-center mb-2">
+                    <Clock className="w-5 h-5 text-amber-500" />
+                  </div>
+                  <p className="text-2xl font-bold text-amber-600">{todayStats.today_pending}</p>
+                  <p className="text-sm text-slate-500">今日待处理</p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </motion.div>
+      )}
 
       {/* Admin Stats - 管理员专属 */}
       {user?.is_admin && (
@@ -306,82 +375,6 @@ export function Dashboard() {
       >
         <OrderAmountChart />
       </motion.div>
-
-      {/* Today Stats - 今日统计（管理员专属） */}
-      {user?.is_admin && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4, duration: 0.3 }}
-          className="vben-card"
-        >
-          <div className="vben-card-header">
-            <h2 className="vben-card-title flex items-center gap-2">
-              <Calendar className="w-4 h-4" />
-              今日统计（管理员）
-            </h2>
-          </div>
-          <div className="vben-card-body">
-            {adminStatsLoading ? (
-              <div className="flex items-center justify-center py-8">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
-              </div>
-            ) : todayStats ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-4">
-                <div className="text-center p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-100 dark:border-blue-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <Users className="w-5 h-5 text-blue-500" />
-                  </div>
-                  <p className="text-2xl font-bold text-blue-600">{todayStats.today_users}</p>
-                  <p className="text-sm text-slate-500">今日新增用户</p>
-                </div>
-                <div className="text-center p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-100 dark:border-green-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <Activity className="w-5 h-5 text-green-500" />
-                  </div>
-                  <p className="text-2xl font-bold text-green-600">{todayStats.today_accounts}</p>
-                  <p className="text-sm text-slate-500">今日新增账号</p>
-                </div>
-                <div className="text-center p-3 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-100 dark:border-purple-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <ShoppingCart className="w-5 h-5 text-purple-500" />
-                  </div>
-                  <p className="text-2xl font-bold text-purple-600">{todayStats.today_orders}</p>
-                  <p className="text-sm text-slate-500">今日订单</p>
-                </div>
-                <div className="text-center p-3 bg-cyan-50 dark:bg-cyan-900/20 rounded-lg border border-cyan-100 dark:border-cyan-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <DollarSign className="w-5 h-5 text-cyan-500" />
-                  </div>
-                  <p className="text-2xl font-bold text-cyan-600">{todayStats.today_agent_orders ?? 0}</p>
-                  <p className="text-sm text-slate-500">今日代销订单</p>
-                </div>
-                <div className="text-center p-3 bg-rose-50 dark:bg-rose-900/20 rounded-lg border border-rose-100 dark:border-rose-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <span className="text-rose-500 text-xl font-bold">￥</span>
-                  </div>
-                  <p className="text-2xl font-bold text-rose-600">¥{todayStats.today_amount?.toFixed(2) || '0.00'}</p>
-                  <p className="text-sm text-slate-500">今日订单金额</p>
-                </div>
-                <div className="text-center p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg border border-emerald-100 dark:border-emerald-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <Package className="w-5 h-5 text-emerald-500" />
-                  </div>
-                  <p className="text-2xl font-bold text-emerald-600">{todayStats.today_shipped}</p>
-                  <p className="text-sm text-slate-500">今日已发货</p>
-                </div>
-                <div className="text-center p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg border border-amber-100 dark:border-amber-800">
-                  <div className="flex items-center justify-center mb-2">
-                    <Clock className="w-5 h-5 text-amber-500" />
-                  </div>
-                  <p className="text-2xl font-bold text-amber-600">{todayStats.today_pending}</p>
-                  <p className="text-sm text-slate-500">今日待处理</p>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </motion.div>
-      )}
     </div>
   )
 }
