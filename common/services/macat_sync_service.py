@@ -527,20 +527,30 @@ def format_download_link(dl: DownloadLink) -> str:
     return f"{url}  密码：{pwd}"
 
 
+def _format_pan_tags(dl: DownloadLink) -> str:
+    """生成紧跟在网盘名称后的括号注释（含真实版本号；蓝奏云额外标注「直链下载，无需网盘」）。"""
+    tags: list[str] = []
+    if (dl.real_version or "").strip():
+        tags.append(f"v{dl.real_version.strip()}")
+    if dl.pan_type == "lanzou":
+        tags.append("直链下载，无需网盘")
+    return f"（{'，'.join(tags)}）" if tags else ""
+
+
 def format_download_block(downloads: list[DownloadLink], *, include_prefix: bool = True) -> str:
-    """格式化 1~2 个网盘下载地址块（版本号前置到网盘名称旁，链接与密码保持纯净便于点击和复制）。"""
+    """格式化 1~2 个网盘下载地址块（版本号与直链提示前置到网盘名称旁，链接与密码保持纯净便于点击和复制）。"""
     valid = [dl for dl in downloads if dl and dl.url]
     if not valid:
         return "下载地址：" if include_prefix else ""
     if len(valid) == 1:
         dl = valid[0]
-        ver_tag = f"（v{dl.real_version}）" if (dl.real_version or "").strip() else ""
+        tag = _format_pan_tags(dl)
         line = format_download_link(dl)
         if include_prefix:
-            return f"下载地址{ver_tag}：{line}"
-        return f"{PAN_LABELS.get(dl.pan_type, '网盘')}{ver_tag}：{line}" if ver_tag else line
+            return f"下载地址{tag}：{line}"
+        return f"{PAN_LABELS.get(dl.pan_type, '网盘')}{tag}：{line}" if tag else line
     body = "\n".join(
-        f"{PAN_LABELS.get(dl.pan_type, '网盘')}{f'（v{dl.real_version}）' if (dl.real_version or '').strip() else ''}：{format_download_link(dl)}"
+        f"{PAN_LABELS.get(dl.pan_type, '网盘')}{_format_pan_tags(dl)}：{format_download_link(dl)}"
         for dl in valid
     )
     return f"下载地址：\n{body}" if include_prefix else body
